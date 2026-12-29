@@ -647,7 +647,8 @@ impl Report {
     }
 
     /// The world at a moment. For a time, it can include packets without a clock, which
-    /// only `resolve` tells. Needs `reconstruct(world=True)`.
+    /// only `resolve` tells. After the last packet, a packet gives the last state, while a
+    /// time is `beyond_observed_time`. Needs `reconstruct(world=True)`.
     fn world_at(&self, py: Python<'_>, when: &Bound<'_, PyAny>) -> PyResult<World> {
         self.inner.need_world()?;
         let (inner, at) = (&*self.inner, moment(when)?);
