@@ -9,6 +9,7 @@ use crate::errors;
 use crate::names::{self, Name};
 use crate::records::{List, Records};
 use crate::report::Inner;
+use crate::turrets;
 use crate::values::{
     Observation, Packet, Quaternion, Vector, VehicleId, moment, record, repr, text,
 };
@@ -188,13 +189,18 @@ impl Vehicle {
     /// `reconstruct(views=True)`.
     #[getter]
     fn views(&self) -> PyResult<Records> {
-        let weapons = self.inner.weapons()?;
-        let episode = self.get().episode;
-        let vehicle = weapons
-            .vehicles
-            .binary_search_by_key(&episode, |v| v.episode);
-        let list = List::Views(vehicle.ok());
-        Ok(Records::new(&self.inner, list))
+        self.inner.need_views()?;
+        let vehicle = self.inner.armed_vehicle(self.get().episode);
+        Ok(Records::new(&self.inner, List::Views(vehicle)))
+    }
+
+    /// The recorded turret angles of a ground vehicle or ship, as observations of a
+    /// `TurretState`. They go on after its death. Needs `reconstruct(turrets=True)`.
+    #[getter]
+    fn turrets(&self) -> PyResult<Records> {
+        self.inner.need_turrets()?;
+        let vehicle = self.inner.armed_vehicle(self.get().episode);
+        Ok(Records::new(&self.inner, List::Turrets(vehicle)))
     }
 
     /// The events that name the vehicle. This searches all events, so keep the sequence.
@@ -227,10 +233,18 @@ impl Vehicle {
     /// The latest camera and aim up to a moment, however old they are. Needs
     /// `reconstruct(views=True)`.
     fn view_at(&self, py: Python<'_>, when: &Bound<'_, PyAny>) -> PyResult<Observation> {
-        self.inner.weapons()?;
+        self.inner.need_views()?;
         let at = moment(when)?;
         let view = self.inner.report().view_at(self.get().episode, at);
         observed_view(py, view)
+    }
+
+    /// The latest turret angles up to a moment, however old they are. Needs
+    /// `reconstruct(turrets=True)`.
+    fn turrets_at(&self, py: Python<'_>, when: &Bound<'_, PyAny>) -> PyResult<Observation> {
+        self.inner.need_turrets()?;
+        let state = turrets::turrets_at(&self.inner, self.get().episode, moment(when)?);
+        Observation::new(py, state.map_err(errors::unavailable)?)
     }
 
     fn __eq__(&self, other: &Bound<'_, PyAny>) -> bool {
@@ -274,9 +288,7 @@ impl VehicleState {
     #[getter]
     fn state(&self, py: Python<'_>) -> PyResult<Option<Observation>> {
         let state = self.state.state;
-        state
-            .map(|state| Observation::new(py, state.map(names::unit_state)))
-            .transpose()
+        Observation::optional(py, state.map(|state| state.map(names::unit_state)))
     }
 
     /// Whether `state` is one after the death. `None` if it is not known.
@@ -287,15 +299,12 @@ impl VehicleState {
 
     #[getter]
     fn owner_slot(&self, py: Python<'_>) -> PyResult<Option<Observation>> {
-        let owner = self.state.owner_slot;
-        owner.map(|owner| Observation::new(py, owner)).transpose()
+        Observation::optional(py, self.state.owner_slot)
     }
 
     #[getter]
     fn unit_type(&self, py: Python<'_>) -> PyResult<Option<Observation>> {
-        let unit_type = self.state.unit_type;
-        let value = unit_type.map(|unit_type| Observation::new(py, unit_type));
-        value.transpose()
+        Observation::optional(py, self.state.unit_type)
     }
 
     /// The latest sample of each carrier. Empty if none was recorded so far.

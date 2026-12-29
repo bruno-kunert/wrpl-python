@@ -1,6 +1,7 @@
 """The examples run on the synthetic recording."""
 
 import importlib.util
+import json
 import os
 import subprocess
 import sys
@@ -35,6 +36,29 @@ def test_example(name: str, arguments: list[str], expected: str) -> None:
     done = subprocess.run(command, capture_output=True, encoding="utf-8")
     assert done.returncode == 0, done.stderr
     assert expected in done.stdout
+
+
+@pytest.mark.parametrize("name", ["combat", "clock", "demo", "client", "seek"])
+def test_replay_page(tmp_path: Path, name: str) -> None:
+    out = tmp_path / "replay.html"
+    command: list[str | Path] = [sys.executable, EXAMPLES / "replay_page.py", out, *parts(name)]
+    subprocess.run(command, check=True)
+    line = next(li for li in out.read_text("utf-8").splitlines() if li.startswith("const data"))
+    data = json.loads(line.removeprefix("const data = ").removesuffix(";"))
+    # In packet order, also where the clock goes back.
+    assert data["steps"] == sorted(data["steps"])
+    if name == "clock":
+        assert data["time"] != sorted(data["time"])
+        progress = [state["progress"] for state in data["zones"][0]["states"][2:]]
+        assert progress == sorted(progress) and progress[-1] == 30
+    if name == "combat":
+        # The value from before the missing part does not hold after it.
+        assert data["tickets"]["1"]["changes"] == [[9, 900, True], [31, 500, True]]
+        assert data["tickets"]["2"]["states"][-1] == "not_observed"
+        assert len(data["missile"]["samples"]) == 2
+        turned = next(s for s in data["tank"]["states"] if s["turret"] != "not_observed")
+        assert turned["turret"]["direction"] != turned["commanded"]["direction"]
+        assert turned["turret"]["age_ms"] == 0
 
 
 @pytest.mark.skipif(not importlib.util.find_spec("matplotlib"), reason="needs matplotlib")

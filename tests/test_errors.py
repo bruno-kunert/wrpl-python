@@ -151,10 +151,21 @@ def read_everything(report: wrpl.Report) -> None:
     for player in report.players:
         repr((player.history[:], player.vehicles, player.bot_flags[:]))
     for vehicle in report.vehicles:
-        repr((vehicle.track[:], vehicle.views[:]))
+        repr((vehicle.track[:], vehicle.views[:], vehicle.turrets[:]))
+    for projectile in report.projectiles:
+        repr((projectile, projectile.launcher, projectile.samples[:], projectile.hits[:]))
+    mission = report.mission
+    repr((mission.events[:], mission.captures, [o.areas for o in mission.objectives]))
     repr((report.results, report.outcome, report.issues, report.final_world().vehicles))
     with contextlib.suppress(wrpl.UnavailableError):
         repr(report.world_at((report.end_ms or 0) // 2).vehicles)
+    for lookup in (
+        report.mission.match_at,
+        *(o.state_at for o in report.mission.objectives),
+        *(v.turrets_at for v in report.vehicles),
+    ):
+        with contextlib.suppress(wrpl.UnavailableError):
+            repr(lookup((report.end_ms or 0) // 2))
 
 
 def test_damaged_payloads_are_counted() -> None:
@@ -172,7 +183,7 @@ def test_damaged_payloads_are_counted() -> None:
             damaged[choose.randrange(len(damaged))] = choose.randrange(256)
         part = header + zlib.compress(damaged, 1)
         try:
-            report = wrpl.open(part).reconstruct(world=True, views=True)
+            report = wrpl.open(part).reconstruct(world=True, views=True, turrets=True)
         except wrpl.WrplError:
             errors += 1
             continue
@@ -185,7 +196,7 @@ def test_damaged_payloads_are_counted() -> None:
 def test_damaged_bytes_raise_only_known_errors() -> None:
     """A panic would be a `BaseException` and fail the test."""
     choose = random.Random(1)
-    sources = [parts(name)[0].read_bytes() for name in ("demo", "client", "seek")]
+    sources = [parts(name)[0].read_bytes() for name in ("demo", "client", "seek", "combat")]
     kinds = set()
     for _ in range(600):
         data = bytearray(choose.choice(sources))
@@ -193,7 +204,8 @@ def test_damaged_bytes_raise_only_known_errors() -> None:
             data[choose.randrange(len(data))] = choose.randrange(256)
         del data[choose.choice([len(data), choose.randrange(len(data))]) :]
         try:
-            read_everything(wrpl.open(bytes(data)).reconstruct(world=True, views=True))
+            report = wrpl.open(bytes(data)).reconstruct(world=True, views=True, turrets=True)
+            read_everything(report)
         except (wrpl.WrplError, ValueError) as error:
             kinds.add(type(error).__name__)
     assert {"InvalidRecordingError", "TruncatedRecordingError"} <= kinds

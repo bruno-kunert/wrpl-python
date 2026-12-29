@@ -4,12 +4,14 @@
 //! can add variants in a minor release. One that is not known here is [`OTHER`], or
 //! `timeline_other`, and is never given the name of another one. The names are those of `wrpl-export`.
 
-use wr::mission::OutcomeGap;
+use wr::mission::{AreaShape, MissionGap, ObjectiveClass, ObjectiveKind, OutcomeGap, SessionState};
 use wr::players::{Basis, HistoryGap, VehicleGap};
+use wr::projectiles::{GuidanceKind, ProjectileClass, ProjectileEnd};
 use wr::stats::{ResultStatus, Stat};
 use wr::timeline::{ClientDamageRole, TargetGap, TimelineIssue};
 use wr::weapons::ViewGap;
 use wr::wrpl::recording::{PartRole, StreamOutcome};
+use wr::wrpl::reflection::ObjectiveStatus;
 use wr::{
     AssociationGap, CutoffStatus, EntityGap, GroundSource, Issue, Motion, PositionFrame,
     Provenance, RemovalState, StateScope, UnitState,
@@ -134,6 +136,80 @@ impl Name for OutcomeGap {
     }
 }
 
+impl Name for MissionGap {
+    fn name(self) -> &'static str {
+        match self {
+            Self::NotObserved => "not_observed",
+            Self::Ended => "ended",
+            Self::MissingPart => "missing_part",
+            Self::Replaced => "replaced",
+        }
+    }
+}
+
+impl Name for ObjectiveClass {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Zone => "zone",
+            Self::Airfield => "airfield",
+            Self::Task => "task",
+        }
+    }
+}
+
+impl Name for &ObjectiveKind {
+    fn name(self) -> &'static str {
+        match self {
+            ObjectiveKind::CaptureZone(_) => "capture_zone",
+            ObjectiveKind::BombingZone(_) => "bombing_zone",
+            ObjectiveKind::OtherZone("ExitZone", _) => "exit_zone",
+            ObjectiveKind::OtherZone("RearmZone", _) => "rearm_zone",
+            ObjectiveKind::OtherZone("PickupZone", _) => "pickup_zone",
+            ObjectiveKind::Airfield { .. } => "airfield",
+            ObjectiveKind::Task { .. } => "task",
+            _ => OTHER,
+        }
+    }
+}
+
+impl Name for ProjectileClass {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Rocket => "rocket",
+            Self::Bomb => "bomb",
+            Self::Torpedo => "torpedo",
+            Self::Payload => "payload",
+            Self::Jettisoned => "jettisoned",
+        }
+    }
+}
+
+impl Name for GuidanceKind {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Optical => "optical",
+            Self::OpticalFlow => "optical_flow",
+            Self::Laser => "laser",
+            Self::Radar => "radar",
+            Self::Sonar => "sonar",
+            Self::Sns => "sns",
+            Self::Saclos => "saclos",
+            Self::Mclos => "mclos",
+            _ => OTHER,
+        }
+    }
+}
+
+impl Name for ProjectileEnd {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Explosion => "explosion",
+            Self::Removal => "removal",
+            Self::Open => "open",
+        }
+    }
+}
+
 impl Name for StateScope {
     fn name(self) -> &'static str {
         match self {
@@ -221,15 +297,21 @@ impl Name for PositionFrame {
     }
 }
 
+impl Name for GroundSource {
+    fn name(self) -> &'static str {
+        match self {
+            Self::F074 => "f074",
+            Self::F073 => "f073",
+        }
+    }
+}
+
 /// The carrier of the motion.
 impl Name for &Motion {
     fn name(self) -> &'static str {
         match self {
             Motion::Aircraft(_) => "aircraft",
-            Motion::Ground(ground) => match ground.source {
-                GroundSource::F074 => "f074",
-                GroundSource::F073 => "f073",
-            },
+            Motion::Ground(ground) => ground.source.name(),
         }
     }
 }
@@ -354,5 +436,39 @@ pub fn damage_role(role: ClientDamageRole) -> String {
         ClientDamageRole::Offender => "offender".into(),
         ClientDamageRole::Victim => "victim".into(),
         ClientDamageRole::Unset(value) => format!("unset_{value}"),
+    }
+}
+
+/// `other_N` keeps a recorded value without a known meaning.
+pub fn phase(state: SessionState) -> String {
+    match state {
+        SessionState::HasLeft => "has_left".into(),
+        SessionState::ReadyToStart => "ready_to_start".into(),
+        SessionState::InRespawn => "in_respawn".into(),
+        SessionState::InFlight => "in_flight".into(),
+        SessionState::Other(value) => format!("other_{value}"),
+    }
+}
+
+/// `unknown_N` as in [`unit_state`].
+pub fn objective_status(status: ObjectiveStatus) -> String {
+    match status {
+        ObjectiveStatus::Reset => "reset".into(),
+        ObjectiveStatus::Active => "active".into(),
+        ObjectiveStatus::Completed => "completed".into(),
+        ObjectiveStatus::Failed => "failed".into(),
+        ObjectiveStatus::Unknown(value) => format!("unknown_{value}"),
+    }
+}
+
+/// `unknown_N` as in [`unit_state`].
+pub fn area_shape(shape: AreaShape) -> String {
+    match shape {
+        AreaShape::Sphere => "sphere".into(),
+        AreaShape::Box => "box".into(),
+        AreaShape::Cylinder => "cylinder".into(),
+        AreaShape::Point => "point".into(),
+        AreaShape::Polygon => "polygon".into(),
+        AreaShape::Unknown(value) => format!("unknown_{value}"),
     }
 }

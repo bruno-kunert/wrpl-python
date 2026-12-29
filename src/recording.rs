@@ -226,11 +226,11 @@ impl Recording {
     /// Reads the recording once and keeps what is asked for.
     ///
     /// `timeline` is for players, events, statistics and the outcome, `world` for movement
-    /// and lookups of the world and `views` for camera and aim. `names` and `chat` make
-    /// personal data available. `seek_part` starts at a server's seek snapshot instead of
+    /// and lookups of the world, `views` for camera and aim and `turrets` for turret angles,
+    /// which need much memory for ships. `names` and `chat` make personal data available. `seek_part` starts at a server's seek snapshot instead of
     /// part 0, which gives a partial report. Other threads run meanwhile.
-    #[pyo3(signature = (*, timeline = true, world = false, views = false, names = false,
-        chat = false, seek_part = None, limits = None))]
+    #[pyo3(signature = (*, timeline = true, world = false, views = false, turrets = false,
+        names = false, chat = false, seek_part = None, limits = None))]
     #[expect(clippy::too_many_arguments, reason = "keyword arguments")]
     fn reconstruct(
         &self,
@@ -238,6 +238,7 @@ impl Recording {
         timeline: bool,
         world: bool,
         views: bool,
+        turrets: bool,
         names: bool,
         chat: bool,
         seek_part: Option<u16>,
@@ -253,6 +254,7 @@ impl Recording {
             timeline,
             world,
             views,
+            turrets,
             names,
             chat,
             seek_part,

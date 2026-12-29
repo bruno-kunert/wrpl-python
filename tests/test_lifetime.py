@@ -36,6 +36,20 @@ def test_objects_outlive_the_report() -> None:
     assert event.vehicles == [vehicle.id]
 
 
+def test_new_collections_outlive_the_report() -> None:
+    report = wrpl.open(parts("combat")).reconstruct(turrets=True)
+    zone = report.mission.objectives[0]
+    samples = iter(report.projectiles[0].samples)
+    hits = report.projectiles[0].hits
+    turrets = report.vehicles[0].turrets
+    captures = report.mission.captures
+    del report
+    gc.collect()
+    assert zone.state_at(1_400).owner is not None and zone.events[0].objective == zone.id
+    assert [s.tick for s in samples] == [50, 102] and hits[0].kind == "hit"
+    assert turrets[0].value.turrets[1] is None and captures[0].zone == zone.id
+
+
 def resident() -> int:
     with open("/proc/self/statm") as statm:
         return int(statm.read().split()[1]) * 4096

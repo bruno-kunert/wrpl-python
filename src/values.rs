@@ -11,6 +11,10 @@ use crate::names::Name;
 pub type Vector = (f32, f32, f32);
 pub type Quaternion = (f32, f32, f32, f32);
 
+pub fn vector([x, y, z]: [f32; 3]) -> Vector {
+    (x, y, z)
+}
+
 /// Recorded text need not be UTF-8. What is not becomes U+FFFD.
 pub fn text(bytes: &[u8]) -> String {
     String::from_utf8_lossy(bytes).into_owned()
@@ -56,61 +60,77 @@ macro_rules! record {
 }
 pub(crate) use record;
 
-/// One vehicle or other entity from its creation to its removal. The game can use the
-/// number of an entity again, so `entity` alone does not identify it. Valid within one
-/// recording.
-#[pyclass(frozen, eq, ord, hash, get_all, str, module = "wrpl")]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct VehicleId {
-    /// The full ECS ID.
-    pub entity: u32,
-    /// The index of the packet that created the entity.
-    pub first_packet: u64,
-}
-
-impl VehicleId {
-    pub fn episode(self) -> wr::Episode {
-        wr::Episode {
-            entity: wr::wrpl::ecs::EntityId(self.entity),
-            first_packet: self.first_packet,
+/// The identity of an entity from its creation to its removal.
+macro_rules! episode_id {
+    ($(#[$meta:meta])* $name:ident) => {
+        $(#[$meta])*
+        #[pyclass(frozen, eq, ord, hash, get_all, str, module = "wrpl")]
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+        pub struct $name {
+            /// The full ECS ID.
+            pub entity: u32,
+            /// The index of the packet that created the entity.
+            pub first_packet: u64,
         }
-    }
-}
 
-impl From<wr::Episode> for VehicleId {
-    fn from(episode: wr::Episode) -> Self {
-        Self {
-            entity: episode.entity.0,
-            first_packet: episode.first_packet,
+        impl $name {
+            pub fn episode(self) -> wr::Episode {
+                wr::Episode {
+                    entity: wr::wrpl::ecs::EntityId(self.entity),
+                    first_packet: self.first_packet,
+                }
+            }
         }
-    }
-}
 
-/// `INDEX:GENERATION@FIRST_PACKET`.
-impl std::fmt::Display for VehicleId {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{}", self.episode())
-    }
-}
-
-#[pymethods]
-impl VehicleId {
-    #[new]
-    fn new(entity: u32, first_packet: u64) -> Self {
-        Self {
-            entity,
-            first_packet,
+        impl From<wr::Episode> for $name {
+            fn from(episode: wr::Episode) -> Self {
+                Self {
+                    entity: episode.entity.0,
+                    first_packet: episode.first_packet,
+                }
+            }
         }
-    }
 
-    /// For `copy` and `pickle`.
-    fn __getnewargs__(&self) -> (u32, u64) {
-        (self.entity, self.first_packet)
-    }
+        /// `INDEX:GENERATION@FIRST_PACKET`.
+        impl std::fmt::Display for $name {
+            fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                write!(f, "{}", self.episode())
+            }
+        }
 
-    fn __repr__(&self) -> String {
-        format!("<VehicleId {self}>")
-    }
+        #[pymethods]
+        impl $name {
+            #[new]
+            fn new(entity: u32, first_packet: u64) -> Self {
+                Self {
+                    entity,
+                    first_packet,
+                }
+            }
+
+            /// For `copy` and `pickle`.
+            fn __getnewargs__(&self) -> (u32, u64) {
+                (self.entity, self.first_packet)
+            }
+
+            fn __repr__(&self) -> String {
+                format!(concat!("<", stringify!($name), " {}>"), self)
+            }
+        }
+    };
+}
+
+episode_id! {
+    /// One vehicle or other entity from its creation to its removal. The game can use the
+    /// number of an entity again, so `entity` alone does not identify it. Valid within one
+    /// recording.
+    VehicleId
+}
+
+episode_id! {
+    /// One projectile from its creation to its removal. As for a `VehicleId`, `entity` alone
+    /// does not identify it. Valid within one recording.
+    ProjectileId
 }
 
 /// One account at one slot. Another account that takes the slot has the next
@@ -286,6 +306,13 @@ impl Observation {
             at: observation.at.into(),
             provenance: observation.provenance.name(),
         })
+    }
+
+    pub fn optional<'py, T: IntoPyObject<'py>>(
+        py: Python<'py>,
+        observation: Option<wr::Observation<T>>,
+    ) -> PyResult<Option<Self>> {
+        observation.map(|value| Self::new(py, value)).transpose()
     }
 }
 
