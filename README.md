@@ -22,7 +22,7 @@ There are wheels for CPython 3.11 and later on x86_64, for Windows and for Linux
 From the repository:
 
 ```
-pip install git+https://github.com/bruno-kunert/wrpl-python@v0.1.0
+pip install git+https://github.com/bruno-kunert/wrpl-python@v0.2.0
 ```
 
 macOS, ARM, musl, PyPy and free-threaded Python are not tested, and there are no wheels for them.
@@ -51,7 +51,7 @@ A synthetic recording to try it is in [tests/data/demo](https://github.com/bruno
 | `timeline=True` (default) | `players`, `events`, `outcome`, `mission`, `projectiles`, `Player.history`, statistics, bot flags |
 | `world=True` | `Vehicle.track`, `Vehicle.state_at`, `world_at`, `resolve` |
 | `views=True` | Camera and aim: `Vehicle.views`, `view_at`. Only server recordings have any |
-| `turrets=True` | Turret angles of ground vehicles and ships: `Vehicle.turrets`, `turrets_at`. For ships they need [much memory](#memory-and-speed) |
+| `turrets=True` | Turret angles of ground vehicles and ships: `Vehicle.turrets`, `turrets_at`. They cost [memory and time](https://github.com/bruno-kunert/wrpl-python#memory-and-speed), above all for ships |
 | `names=True`, `chat=True` | Recorded player names and chat text, which are personal data |
 | `seek_part=N` | Starts at a server's seek snapshot. The report is partial |
 | `limits=wrpl.Limits(...)` | Other limits than the defaults |
@@ -125,7 +125,7 @@ for vehicle in recording.reconstruct(turrets=True).vehicles:
             print(vehicle.id, turret.slot, turret.current.yaw_degrees, turret.commanded.yaw_degrees)
 ```
 
-`current` is where a turret points and `commanded` where it is being driven to. Both are relative to the mount of the turret. `direction` gives them in world axes for slot 0 of tanks, whose mount is the hull. For other turrets it is `None`, because the recording does not tell the mount.
+`current` is where a turret points, in steps of 1.42°, and `commanded` where it is being driven to. Neither is the aim of the player, which is `View.aim`. Both are relative to the mount of the turret. `direction` gives them in world axes for slot 0 of tanks, whose mount is the hull. For other turrets it is `None`, because the recording does not tell the mount.
 
 The [examples](https://github.com/bruno-kunert/wrpl-python/tree/main/examples) are complete programs. From a checkout:
 
@@ -163,6 +163,7 @@ Limits of what the values mean:
 - Why tickets changed, whether a zone is contested and who was in it without a credit are not recorded.
 - Rounds of guns, unguided rockets, bombs and torpedoes have no trajectory. The target of a missile is an estimated place, never a vehicle.
 - No message links a kill to a hit or a projectile.
+- Shots, launch messages and sensor targets, which wrpl-reconstruct has, are not offered yet.
 - The statistic `kills` counts aircraft only, `ground_kills` and `naval_kills` the others.
 
 The [documentation of wrpl-reconstruct](https://github.com/bruno-kunert/wrpl-reconstruct/tree/v0.3.0/docs) says what each value means and how it was checked.
@@ -186,7 +187,7 @@ Player names and chat need a request. Account IDs, the session ID, the wall cloc
 
 ## Memory and speed
 
-A report stays in Rust. `players`, `events`, `history`, `track` and `views` are sequences that make an object when it is read, so loops and slices cost only what they use. Each object keeps the whole report alive, except the values: samples, observations, identities and event details.
+A report stays in Rust. `players`, `events`, `history`, `track`, `views`, `turrets`, `projectiles`, `samples`, and `objectives`, `events` and `tickets` of a mission are sequences that make an object when it is read, so loops and slices cost only what they use. Each object keeps the whole report alive, except the values: samples, observations, mission events, identities and event details.
 
 The limits hold for the lists in Rust, 1 GiB together by default. They are no limit on the process, and Python objects that you keep come on top, about 170 bytes for a `MotionSample` in a list.
 
@@ -200,7 +201,7 @@ Best of 5 runs with `world=True, views=True` on the largest of 127 recordings th
 | Time and position of 723,634 motion samples | 193 ms | 14 ms |
 | Time and kind of 27,928 events | 7.8 ms | 0.4 ms |
 
-With `turrets=True` as well, the same recording took 5.8 s and 473 MiB, because its ships have 24 million recorded turret slots. A tank battle took 0.9 s and 119 MiB instead of 0.7 s and 73 MiB.
+`turrets=True` is off by default because of its cost. In one run each, the same recording then took 5.8 s and 473 MiB, because its ships have 24 million recorded turret slots. A tank battle took 0.9 s and 119 MiB instead of 0.7 s and 73 MiB. Views and turret slots share `Limits.views`.
 
 Other threads run during `open`, `reconstruct` and `world_at`, and reports can be shared between threads. A reconstruction cannot be interrupted with Ctrl+C before it ends.
 
