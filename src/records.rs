@@ -7,12 +7,16 @@ use pyo3::PyClass;
 use pyo3::exceptions::{PyIndexError, PyOverflowError, PyTypeError};
 use pyo3::prelude::*;
 use pyo3::types::{PyList, PySlice};
+use wr::mission::MissionEvent as MissionValue;
 use wr::stats::Stat;
 use wrpl_reconstruct as wr;
 
 use crate::events::Event;
+use crate::mission::{MissionEvent, Objective};
 use crate::players::{Player, PlayerEvent};
+use crate::projectiles::{Projectile, ProjectileSample};
 use crate::report::Inner;
+use crate::turrets::TurretState;
 use crate::values::Observation;
 use crate::vehicles::{MotionSample, Vehicle, View};
 
@@ -27,6 +31,13 @@ pub enum List {
     History(usize),
     Statistic(usize, Stat),
     BotFlags(usize),
+    Turrets(Option<usize>),
+    Projectiles,
+    ProjectileSamples(usize),
+    ProjectileHits(Vec<usize>),
+    Objectives,
+    MissionEvents(Vec<usize>),
+    Tickets(Vec<usize>),
 }
 
 /// A read-only sequence. Each item is made when it is read, so a slice or a loop costs
@@ -52,6 +63,10 @@ impl Records {
             List::Vehicles => &["vehicles"],
             List::Track(_) => &["motion"],
             List::Views(_) => &["views"],
+            List::Turrets(_) => &["turrets"],
+            List::Projectiles | List::ProjectileSamples(_) => &["projectiles"],
+            List::ProjectileHits(_) => &["timeline", "event_details", "projectiles"],
+            List::Objectives | List::MissionEvents(_) | List::Tickets(_) => &["mission"],
         };
         Self {
             is_truncated: sources.iter().any(|name| inner.truncated.contains(name)),
@@ -66,12 +81,19 @@ impl Records {
             List::Players => inner.players().len(),
             List::Vehicles => inner.report().vehicles.len(),
             List::Events => inner.timeline().len(),
-            List::VehicleEvents(places) => places.len(),
+            List::VehicleEvents(places)
+            | List::ProjectileHits(places)
+            | List::MissionEvents(places)
+            | List::Tickets(places) => places.len(),
             List::Track(track) => track.map_or(0, |i| inner.report().tracks[i].points.len()),
             List::Views(vehicle) => vehicle.map_or(0, |i| inner.views(i).len()),
             &List::History(player) => inner.history(player).len(),
             &List::Statistic(player, stat) => inner.players()[player].statistic(stat).len(),
             &List::BotFlags(player) => inner.players()[player].bot_flag().len(),
+            List::Turrets(vehicle) => vehicle.map_or(0, |i| inner.armed_vehicles()[i].states.len()),
+            List::Projectiles => inner.projectiles().len(),
+            &List::ProjectileSamples(i) => inner.projectiles()[i].samples.len(),
+            List::Objectives => inner.mission().objectives.len(),
         }
     }
 
@@ -88,7 +110,9 @@ impl Records {
             List::Players => object(py, Player { inner, index: i }),
             List::Vehicles => object(py, Vehicle { inner, index: i }),
             List::Events => object(py, Event::in_timeline(inner, i)),
-            List::VehicleEvents(places) => object(py, Event::in_timeline(inner, places[i])),
+            List::VehicleEvents(places) | List::ProjectileHits(places) => {
+                object(py, Event::in_timeline(inner, places[i]))
+            }
             List::Track(track) => {
                 let points = track.map_or(&[][..], |track| &inner.report().tracks[track].points);
                 object(py, MotionSample::from(&points[i]))
@@ -112,6 +136,29 @@ impl Records {
             &List::BotFlags(player) => {
                 let flags = inner.players()[player].bot_flag();
                 object(py, Observation::new(py, flags[i])?)
+            }
+            List::Turrets(vehicle) => {
+                // Without a vehicle, no index is in the range.
+                let vehicle = &inner.armed_vehicles()[vehicle.unwrap_or_default()];
+                let state = vehicle.states[i].map(|s| TurretState::new(&inner, vehicle, &s));
+                object(py, Observation::new(py, state)?)
+            }
+            List::Projectiles => object(py, Projectile { inner, index: i }),
+            &List::ProjectileSamples(projectile) => {
+                let samples = &inner.projectiles()[projectile].samples;
+                object(py, ProjectileSample::from(&samples[i]))
+            }
+            List::Objectives => object(py, Objective { inner, index: i }),
+            List::MissionEvents(places) => {
+                object(py, MissionEvent::from(inner.mission().events[places[i]]))
+            }
+            List::Tickets(places) => {
+                let event = inner.mission().events[places[i]];
+                let tickets = match event.value {
+                    MissionValue::Tickets(_, change) => change.after,
+                    _ => unreachable!("a place that is no ticket event"),
+                };
+                object(py, Observation::new(py, event.map(|_| tickets))?)
             }
         }
     }

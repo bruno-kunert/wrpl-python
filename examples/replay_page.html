@@ -1,0 +1,138 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Replay</title>
+<style>
+  body { font: 14px system-ui, sans-serif; margin: 16px; background: #14181d; color: #d8dee6 }
+  main { display: grid; grid-template-columns: 640px 320px; gap: 12px }
+  canvas { background: #1c2229 }
+  #map { grid-row: span 2 }
+  input { width: 100% }
+</style>
+<p id="clock"></p>
+<input id="step" type="range" min="0" value="0" aria-label="Step">
+<main>
+  <canvas id="map" width="640" height="640"></canvas>
+  <canvas id="tickets" width="320" height="200"></canvas>
+  <canvas id="dial" width="320" height="428"></canvas>
+</main>
+<script>
+const data = /*DATA*/;
+const team = { 1: "#58a6d6", 2: "#e08a4c", null: "#8a949e" };
+const lines = { heading: "#8a949e", turret: "#f2d35c", commanded: "#d97fd1", aim: "#6cc98f", camera: "#5f8fe8" };
+const context = id => document.getElementById(id).getContext("2d");
+const slider = document.getElementById("step");
+slider.max = Math.max(data.steps.length - 1, 0);
+
+// One scale for both axes. z points up on the map, which is no compass direction.
+const places = [
+  ...data.zones.flatMap(z => z.corners.length ? z.corners : [-1, 1].flatMap(s =>
+    [z.center, ...z.axes].map((a, i) => i ? [z.center[0] + s * a[0], z.center[1] + s * a[1]] : a))),
+  ...(data.missile ? [data.missile.launch, ...data.missile.samples].map(s => s[1]) : []),
+  ...(data.tank ? data.tank.states.map(s => s.position).filter(Boolean) : []),
+];
+const range = i => places.length ? [Math.min(...places.map(p => p[i])), Math.max(...places.map(p => p[i]))] : [0, 1];
+const [x, z] = [range(0), range(1)];
+const scale = 580 / Math.max(x[1] - x[0], z[1] - z[0], 1);
+const point = p => [320 + (p[0] - (x[0] + x[1]) / 2) * scale, 320 - (p[1] - (z[0] + z[1]) / 2) * scale];
+
+function path(c, points, color, width = 2) {
+  c.beginPath();
+  // The last one twice, so that a single point is a dot.
+  points.concat(points.slice(-1)).forEach(p => c.lineTo(...p));
+  Object.assign(c, { strokeStyle: color, lineWidth: width, lineCap: "round" });
+  c.stroke();
+}
+
+function map(step) {
+  const c = context("map"), packet = data.steps[step];
+  c.clearRect(0, 0, 640, 640);
+  c.font = "13px system-ui";
+  for (const zone of data.zones) {
+    const state = zone.states[step], [px, py] = point(zone.center);
+    if (state === "replaced" || state === "not_observed") continue;
+    const gap = typeof state === "string";
+    c.setLineDash(gap ? [4, 4] : []);
+    c.beginPath();
+    if (zone.corners.length) zone.corners.forEach(p => c.lineTo(...point(p))), c.closePath();
+    else c.arc(px, py, Math.max(4, scale * Math.max(...zone.axes.map(a => Math.hypot(...a)), 0)), 0, 7);
+    Object.assign(c, { strokeStyle: gap ? team[null] : team[state.owner], lineWidth: 2 });
+    c.stroke();
+    c.setLineDash([]);
+    c.fillStyle = "#d8dee6";
+    c.textAlign = px > 400 ? "right" : "left";
+    const arrow = state.capturing ? ` to team ${state.capturing}` : "";
+    c.fillText(gap ? `${zone.id}: ${state}` : `${zone.id} ${state.progress ?? "?"}%${arrow}`, px + (px > 400 ? -8 : 8), py - 8);
+  }
+  if (data.missile) {
+    const flown = [data.missile.launch, ...data.missile.samples].filter(s => s[0] <= packet);
+    path(c, flown.map(s => point(s[1])), "#ef6a6a");
+    c.fillStyle = "#ef6a6a";
+    c.textAlign = "left";
+    c.fillText(`${data.missile.name}, end: ${data.missile.end}`, 10, 20);
+    for (const [at, place] of data.missile.explosions)
+      if (at <= packet) c.beginPath(), c.arc(...point(place), 5, 0, 7), c.fill();
+  }
+  const tank = data.tank?.states[step];
+  if (tank?.position) {
+    const [px, py] = point(tank.position);
+    c.fillStyle = "#d8dee6";
+    c.fillRect(px - 4, py - 4, 8, 8);
+    rays(c, tank, px, py, 40);
+  }
+}
+
+function rays(c, tank, px, py, length) {
+  for (const [name, color] of Object.entries(lines))
+    if (tank[name]?.direction) {
+      const [dx, dz] = tank[name].direction, size = length / (Math.hypot(dx, dz) || 1);
+      path(c, [[px, py], [px + dx * size, py - dz * size]], color, name === "commanded" ? 1 : 2);
+    }
+}
+
+function tickets(step) {
+  const c = context("tickets"), last = data.steps.at(-1) || 1;
+  c.clearRect(0, 0, 320, 200);
+  const top = Math.max(1, ...Object.values(data.tickets).flatMap(t => t.changes.map(change => change[1])));
+  Object.entries(data.tickets).forEach(([name, { changes, states }], row) => {
+    const at = packet => 10 + 300 * packet / last, height = v => 185 - 140 * v / top;
+    let points = [];
+    changes.forEach(([packet, v, isFirst], i) => {
+      if (isFirst) path(c, points, team[name]), points = [];
+      else points.push([at(packet), height(changes[i - 1][1])]);
+      points.push([at(packet), height(v)]);
+    });
+    path(c, points, team[name]);
+    c.fillStyle = team[name];
+    c.fillText(`Team ${name}: ${states[step]}`, 10 + 150 * row, 20);
+    path(c, [[at(data.steps[step]), 30], [at(data.steps[step]), 190]], "#5a646e", 1);
+  });
+}
+
+function dial(step) {
+  const c = context("dial"), tank = data.tank?.states[step];
+  c.clearRect(0, 0, 320, 428);
+  c.font = "13px system-ui";
+  if (!tank) return;
+  c.beginPath(), c.arc(160, 160, 120, 0, 7);
+  Object.assign(c, { strokeStyle: "#5a646e", lineWidth: 1, fillStyle: "#d8dee6" }), c.stroke();
+  c.fillText(`Tank ${data.tank.name}`, 10, 20);
+  rays(c, tank, 160, 160, 115);
+  Object.entries(lines).forEach(([name, color], i) => {
+    c.fillStyle = color;
+    const age = tank[name]?.age_ms;
+    const text = !tank[name]?.direction ? tank[name] ?? "no known direction"
+      : age == null ? "of unknown age"
+      : age < 0 ? "from a later clock" : `${(age / 1000).toFixed(1)} s old`;
+    c.fillText(`${name}: ${text}`, 10, 320 + 20 * i);
+  });
+}
+
+function draw() {
+  const step = +slider.value, time = data.time[step];
+  document.getElementById("clock").textContent =
+    `Packet ${data.steps[step] ?? "none"}, ${time == null ? "no clock" : (time / 1000).toFixed(1) + " s"}`;
+  map(step), tickets(step), dial(step);
+}
+slider.addEventListener("input", draw);
+draw();
+</script>

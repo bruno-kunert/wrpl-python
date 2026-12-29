@@ -11,15 +11,17 @@ use wr::mission::Outcome as WrOutcome;
 use wr::players::{Player as WrPlayer, Players};
 use wr::stats::FinalResults;
 use wr::timeline::{GameplayEvent, Timeline, TimelineIssue};
-use wr::weapons::{View, Weapons};
+use wr::weapons::{VehicleWeapons, View};
 use wr::wrpl::recording::{PartSource, Recording};
 use wrpl_reconstruct as wr;
 
 use crate::errors;
+use crate::mission::Mission;
 use crate::names::Name;
 use crate::players::Player;
+use crate::projectiles::Projectile;
 use crate::records::{List, Records};
-use crate::values::{Moment, Packet, PlayerId, VehicleId, moment, record, repr};
+use crate::values::{Moment, Packet, PlayerId, ProjectileId, VehicleId, moment, record, repr};
 use crate::vehicles::{Vehicle, World};
 
 type AssignedPlayers<'a> = Option<Players<'a>>;
@@ -54,8 +56,9 @@ pub struct Limits {
     pub timeline_events: usize,
     pub motion_samples: usize,
     pub world_changes: usize,
+    /// Of views and turret slots together. If there are more, both end at the same packet.
     pub views: usize,
-    /// Of missiles and other projectiles, which tell who launched what hit.
+    /// Of missiles and other projectiles, which also tell who launched what hit.
     pub projectile_samples: usize,
     pub mission_events: usize,
     /// Live entities, and numbers of entities ever used. More raise `LimitError`. It also
@@ -132,6 +135,7 @@ pub struct Request {
     pub timeline: bool,
     pub world: bool,
     pub views: bool,
+    pub turrets: bool,
     pub names: bool,
     pub chat: bool,
     pub seek_part: Option<u16>,
@@ -148,14 +152,15 @@ impl Request {
             max_track_points: keep(self.world, limits.motion_samples),
             max_world_changes: keep(self.world, limits.world_changes),
             max_timeline_events: keep(self.timeline, limits.timeline_events),
-            max_weapon_observations: keep(self.views, limits.views),
+            max_weapon_observations: keep(self.views || self.turrets, limits.views),
             weapon_records: wr::weapons::WeaponRecords {
+                // Only their lookup says why something is not known.
                 views: true,
+                turrets: self.turrets,
                 ..wr::weapons::WeaponRecords::NONE
             },
             // A hit also belongs to the player whose vehicle launched the projectile.
             max_projectile_samples: keep(self.timeline, limits.projectile_samples),
-            // For the outcome, which is one of the players.
             max_mission_events: keep(self.timeline, limits.mission_events),
             max_retained_bytes: limits.retained_bytes,
             ..wr::Options::default()
@@ -178,7 +183,7 @@ fn is_world_truncated(report: &wr::Report) -> bool {
 fn truncated(
     report: &wr::Report,
     results: Option<&FinalResults>,
-    is_world_requested: bool,
+    request: &Request,
 ) -> Vec<&'static str> {
     let has = |issues: &[TimelineIssue]| {
         let timeline = report.timeline.as_ref();
@@ -193,8 +198,8 @@ fn truncated(
     let timeline = report.timeline.as_ref().map_or(0, |t| t.omitted_events);
     let projectiles = report.projectiles.as_ref().map_or(0, |p| p.omitted);
     let mission = report.mission.as_ref().map_or(0, |m| m.omitted);
-    let views = report.weapons.as_ref().map_or(0, |w| w.omitted);
-    let motion = is_world_requested && report.coverage.omitted_track_points > 0;
+    let weapons = report.weapons.as_ref().map_or(0, |w| w.omitted);
+    let motion = request.world && report.coverage.omitted_track_points > 0;
     let lists = [
         ("timeline", timeline > 0),
         ("event_details", has(&details)),
@@ -202,8 +207,9 @@ fn truncated(
         ("projectiles", projectiles > 0),
         ("mission", mission > 0),
         ("motion", motion),
-        ("world", is_world_requested && is_world_truncated(report)),
-        ("views", views > 0),
+        ("world", request.world && is_world_truncated(report)),
+        ("views", request.views && weapons > 0),
+        ("turrets", request.turrets && weapons > 0),
         ("vehicles", report.coverage.omitted_vehicles > 0),
         ("results", results.is_some_and(|r| r.omitted_rows > 0)),
     ];
@@ -222,6 +228,8 @@ pub struct Inner {
     histories: Vec<Vec<usize>>,
     pub truncated: Vec<&'static str>,
     world: bool,
+    views: bool,
+    turrets: bool,
     pub names: bool,
     pub chat: bool,
 }
@@ -239,7 +247,7 @@ impl Inner {
         };
         let results = report.final_results(recording);
         let last = results.as_ref().ok().and_then(Option::as_ref);
-        let truncated = truncated(&report, last, request.world);
+        let truncated = truncated(&report, last, request);
         let joined = Joined::new(report, wr::Report::combat);
         let assigned = Assigned::new(joined, |joined| joined.borrow_dependent().players());
         let mut row_players = Vec::new();
@@ -267,6 +275,8 @@ impl Inner {
             histories,
             truncated,
             world: request.world,
+            views: request.views,
+            turrets: request.turrets,
             names: request.names,
             chat: request.chat,
         })
@@ -297,7 +307,7 @@ impl Inner {
         timeline.ok_or_else(|| errors::not_requested("timeline=True"))
     }
 
-    fn need_players(&self) -> PyResult<&Players<'_>> {
+    pub fn need_players(&self) -> PyResult<&Players<'_>> {
         let players = self.assigned.borrow_dependent().as_ref();
         players.ok_or_else(|| errors::not_requested("timeline=True"))
     }
@@ -309,14 +319,50 @@ impl Inner {
         }
     }
 
-    pub fn weapons(&self) -> PyResult<&Weapons> {
+    pub fn need_views(&self) -> PyResult<()> {
+        match self.views {
+            true => Ok(()),
+            false => Err(errors::not_requested("views=True")),
+        }
+    }
+
+    pub fn need_turrets(&self) -> PyResult<()> {
+        match self.turrets {
+            true => Ok(()),
+            false => Err(errors::not_requested("turrets=True")),
+        }
+    }
+
+    /// Vehicles with views or turret angles.
+    pub fn armed_vehicles(&self) -> &[VehicleWeapons] {
         let weapons = self.report().weapons.as_ref();
-        weapons.ok_or_else(|| errors::not_requested("views=True"))
+        weapons.map_or(&[], |weapons| &weapons.vehicles)
+    }
+
+    /// The place of a vehicle in `armed_vehicles`.
+    pub fn armed_vehicle(&self, episode: wr::Episode) -> Option<usize> {
+        let vehicles = self.armed_vehicles();
+        vehicles.binary_search_by_key(&episode, |v| v.episode).ok()
     }
 
     pub fn views(&self, vehicle: usize) -> &[wr::Observation<View>] {
-        let weapons = self.report().weapons.as_ref();
-        weapons.map_or(&[], |weapons| &weapons.vehicles[vehicle].views)
+        &self.armed_vehicles()[vehicle].views
+    }
+
+    pub fn combat(&self) -> &Combat<'_> {
+        self.assigned.borrow_owner().borrow_dependent()
+    }
+
+    /// Empty without a timeline. `Report.projectiles` raises then.
+    pub fn projectiles(&self) -> &[wr::projectiles::Projectile] {
+        let projectiles = self.report().projectiles.as_ref();
+        projectiles.map_or(&[], |projectiles| &projectiles.list)
+    }
+
+    /// Only for objects that `Report.mission` made.
+    pub fn mission(&self) -> &wr::mission::Mission {
+        let mission = self.report().mission.as_ref();
+        mission.expect("a timeline comes with a mission")
     }
 
     fn row(&self, place: usize, row: &wr::stats::ResultRow) -> ResultRow {
@@ -522,6 +568,8 @@ impl Report {
         }
         if let Some(projectiles) = &report.projectiles {
             add("projectiles_decode".into(), projectiles.decode_errors);
+            let unattached = projectiles.unattached.len() as u64;
+            add("projectiles_unattached".into(), unattached);
         }
         if let Some(mission) = &report.mission {
             add("mission_decode".into(), mission.decode_errors);
@@ -532,9 +580,9 @@ impl Report {
 
     /// What a limit cut. `"timeline"` is events, `"event_details"` parts, repeats or
     /// messages among them, `"player_records"` the records of replaced accounts,
-    /// `"projectiles"` the links from hits to launchers. The others are `"mission"`,
-    /// `"motion"`, `"world"`, `"views"`, `"vehicles"` and `"results"`. Empty if nothing was
-    /// left out.
+    /// `"projectiles"` also the links from hits to launchers. The others are `"mission"`,
+    /// `"motion"`, `"world"`, `"views"`, `"turrets"`, `"vehicles"` and `"results"`. Empty if
+    /// nothing was left out.
     #[getter]
     fn truncated(&self) -> Vec<&'static str> {
         self.inner.truncated.clone()
@@ -598,6 +646,32 @@ impl Report {
         Ok(Records::new(&self.inner, List::Events))
     }
 
+    /// Every missile, rocket, bomb and other launched object, in the order of their creation.
+    /// Needs `reconstruct(timeline=True)`.
+    #[getter]
+    fn projectiles(&self) -> PyResult<Records> {
+        self.inner.need_timeline()?;
+        Ok(Records::new(&self.inner, List::Projectiles))
+    }
+
+    /// Raises `KeyError` for an unknown projectile.
+    fn projectile(&self, id: &ProjectileId) -> PyResult<Projectile> {
+        self.inner.need_timeline()?;
+        let mut projectiles = self.inner.projectiles().iter();
+        let index = projectiles.position(|p| p.episode == id.episode());
+        let index = index.ok_or_else(|| PyKeyError::new_err(id.to_string()))?;
+        let inner = self.inner.clone();
+        Ok(Projectile { inner, index })
+    }
+
+    /// Tickets, objectives and phases of the match. Needs `reconstruct(timeline=True)`.
+    #[getter]
+    fn mission(&self) -> PyResult<Mission> {
+        self.inner.need_timeline()?;
+        let inner = self.inner.clone();
+        Ok(Mission { inner })
+    }
+
     /// The final results. `None` if no part read has any. Raises `RecordingError` if they
     /// do not decode.
     #[getter]
@@ -647,7 +721,8 @@ impl Report {
     }
 
     /// The world at a moment. For a time, it can include packets without a clock, which
-    /// only `resolve` tells. Needs `reconstruct(world=True)`.
+    /// only `resolve` tells. After the last packet, a packet gives the last state, while a
+    /// time is `beyond_observed_time`. Needs `reconstruct(world=True)`.
     fn world_at(&self, py: Python<'_>, when: &Bound<'_, PyAny>) -> PyResult<World> {
         self.inner.need_world()?;
         let (inner, at) = (&*self.inner, moment(when)?);

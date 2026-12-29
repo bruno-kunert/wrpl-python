@@ -5,14 +5,7 @@ from collections.abc import Callable
 import pytest
 
 import wrpl
-from conftest import parts
-
-
-def reason(lookup: Callable[..., object], *args: object) -> str:
-    with pytest.raises(wrpl.UnavailableError) as gap:
-        lookup(*args)
-    assert isinstance(gap.value, LookupError)
-    return gap.value.reason
+from conftest import parts, reason
 
 
 def test_a_missing_part_in_the_middle() -> None:
@@ -110,6 +103,9 @@ def test_a_clock_that_goes_back() -> None:
         (lambda r: r.players, "timeline=True"),
         (lambda r: r.events, "timeline=True"),
         (lambda r: r.outcome, "timeline=True"),
+        (lambda r: r.mission, "timeline=True"),
+        (lambda r: r.projectiles, "timeline=True"),
+        (lambda r: r.projectile(wrpl.ProjectileId(0, 0)), "timeline=True"),
         (lambda r: r.player_at(0, 0), "timeline=True"),
         (lambda r: r.vehicles[0].events, "timeline=True"),
         (lambda r: r.vehicles[0].track, "world=True"),
@@ -118,6 +114,8 @@ def test_a_clock_that_goes_back() -> None:
         (lambda r: r.resolve(0), "world=True"),
         (lambda r: r.vehicles[0].views, "views=True"),
         (lambda r: r.vehicles[0].view_at(0), "views=True"),
+        (lambda r: r.vehicles[0].turrets, "turrets=True"),
+        (lambda r: r.vehicles[0].turrets_at(0), "turrets=True"),
     ],
 )
 def test_what_was_not_requested_is_no_empty_value(

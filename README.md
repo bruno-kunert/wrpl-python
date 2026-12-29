@@ -1,6 +1,6 @@
 # wrpl for Python
 
-Python bindings for reading War Thunder replays (WRPL): players, vehicles, world states, movement, gameplay events, statistics, and recorded camera and aim.
+Python bindings for reading War Thunder replays (WRPL): players, vehicles, world states, movement, gameplay events, statistics, missions, projectiles, turret angles, and recorded camera and aim.
 
 The package is a layer over two Rust libraries, which do all decoding and reconstruction:
 
@@ -22,7 +22,7 @@ There are wheels for CPython 3.11 and later on x86_64, for Windows and for Linux
 From the repository:
 
 ```
-pip install git+https://github.com/bruno-kunert/wrpl-python@v0.1.0
+pip install git+https://github.com/bruno-kunert/wrpl-python@v0.2.0
 ```
 
 macOS, ARM, musl, PyPy and free-threaded Python are not tested, and there are no wheels for them.
@@ -48,9 +48,10 @@ A synthetic recording to try it is in [tests/data/demo](https://github.com/bruno
 
 | Argument | Gives |
 |---|---|
-| `timeline=True` (default) | `players`, `events`, `outcome`, `Player.history`, statistics, bot flags |
+| `timeline=True` (default) | `players`, `events`, `outcome`, `mission`, `projectiles`, `Player.history`, statistics, bot flags |
 | `world=True` | `Vehicle.track`, `Vehicle.state_at`, `world_at`, `resolve` |
 | `views=True` | Camera and aim: `Vehicle.views`, `view_at`. Only server recordings have any |
+| `turrets=True` | Turret angles of ground vehicles and ships: `Vehicle.turrets`, `turrets_at`. They cost [memory and time](https://github.com/bruno-kunert/wrpl-python#memory-and-speed), above all for ships |
 | `names=True`, `chat=True` | Recorded player names and chat text, which are personal data |
 | `seek_part=N` | Starts at a server's seek snapshot. The report is partial |
 | `limits=wrpl.Limits(...)` | Other limits than the defaults |
@@ -92,6 +93,40 @@ for entry in report.players[0].history:
 
 `report.events` has the events of the whole recording. Some messages are recorded twice. Skip those whose `repeat_of` is not `None` when you count.
 
+### Mission and projectiles
+
+```python
+mission = report.mission
+print([(change.time_ms, change.value) for change in mission.tickets(1)])
+for objective in mission.objectives:
+    if objective.kind == "capture_zone" and objective.area is not None:
+        state = objective.state_at(when)
+        print(
+            objective.id, objective.area.center, "owner:", state.owner, "progress:", state.progress
+        )
+for capture in mission.captures:
+    print(capture.at.time_ms, capture.zone, "to team", capture.team, "by", capture.credited)
+
+for projectile in report.projectiles:
+    if projectile.guidance is not None:
+        print(projectile.weapon.trigger_name, "from", projectile.launcher.vehicle, projectile.end)
+        for sample in projectile.samples[:3]:
+            print(sample.time_ms, sample.position, sample.velocity)
+```
+
+An owner that was recorded as neutral is an `Observation` with the value `None`. `owner` itself is `None` if nothing was recorded. If `projectile.launcher.owner_slot` is 0 or more, the player who launched the projectile is `report.player_at(projectile.launcher.owner_slot, projectile.created.at)`.
+
+### Turrets
+
+```python
+for vehicle in recording.reconstruct(turrets=True).vehicles:
+    for state in vehicle.turrets[:1]:
+        for turret in filter(None, state.value.turrets):
+            print(vehicle.id, turret.slot, turret.current.yaw_degrees, turret.commanded.yaw_degrees)
+```
+
+`current` is where a turret points, in steps of 1.42°, and `commanded` where it is being driven to. Neither is the aim of the player, which is `View.aim`. Both are relative to the mount of the turret. `direction` gives them in world axes for slot 0 of tanks, whose mount is the hull. For other turrets it is `None`, because the recording does not tell the mount.
+
 The [examples](https://github.com/bruno-kunert/wrpl-python/tree/main/examples) are complete programs. From a checkout:
 
 ```
@@ -101,9 +136,10 @@ python examples/track.py tests/data/demo/0000.wrpl tests/data/demo/0001.wrpl
 python examples/timeline.py 0 tests/data/demo/0000.wrpl tests/data/demo/0001.wrpl
 python examples/aim.py 60000 tests/data/demo/0000.wrpl tests/data/demo/0001.wrpl
 python examples/plot_tracks.py tracks.png tests/data/demo/0000.wrpl tests/data/demo/0001.wrpl
+python examples/replay_page.py replay.html tests/data/combat/0000.wrpl tests/data/combat/0003.wrpl
 ```
 
-The last one needs `matplotlib`. The docstrings describe each class: `help(wrpl.Player)`.
+`plot_tracks.py` needs `matplotlib`. `replay_page.py` writes a page to play zones, tickets, a missile and a turret in a browser, without a network. The docstrings describe each class: `help(wrpl.Player)`.
 
 ## What is not known
 
@@ -124,6 +160,10 @@ Limits of what the values mean:
 - The recorded camera and aim are not what the player saw.
 - The bot flag belongs to a time and not to an account.
 - A hit does not record the exact place or velocity of the impact.
+- Why tickets changed, whether a zone is contested and who was in it without a credit are not recorded.
+- Rounds of guns, unguided rockets, bombs and torpedoes have no trajectory. The target of a missile is an estimated place, never a vehicle.
+- No message links a kill to a hit or a projectile.
+- Shots, launch messages and sensor targets, which wrpl-reconstruct has, are not offered yet.
 - The statistic `kills` counts aircraft only, `ground_kills` and `naval_kills` the others.
 
 The [documentation of wrpl-reconstruct](https://github.com/bruno-kunert/wrpl-reconstruct/tree/v0.3.0/docs) says what each value means and how it was checked.
@@ -147,7 +187,7 @@ Player names and chat need a request. Account IDs, the session ID, the wall cloc
 
 ## Memory and speed
 
-A report stays in Rust. `players`, `events`, `history`, `track` and `views` are sequences that make an object when it is read, so loops and slices cost only what they use. Each object keeps the whole report alive, except the values: samples, observations, identities and event details.
+A report stays in Rust. `players`, `events`, `history`, `track`, `views`, `turrets`, `projectiles`, `samples`, and `objectives`, `events` and `tickets` of a mission are sequences that make an object when it is read, so loops and slices cost only what they use. Each object keeps the whole report alive, except the values: samples, observations, mission events, identities and event details.
 
 The limits hold for the lists in Rust, 1 GiB together by default. They are no limit on the process, and Python objects that you keep come on top, about 170 bytes for a `MotionSample` in a list.
 
@@ -160,6 +200,8 @@ Best of 5 runs with `world=True, views=True` on the largest of 127 recordings th
 | World at 200 times | 23 ms | 20 ms |
 | Time and position of 723,634 motion samples | 193 ms | 14 ms |
 | Time and kind of 27,928 events | 7.8 ms | 0.4 ms |
+
+`turrets=True` is off by default because of its cost. In one run each, the same recording then took 5.8 s and 473 MiB, because its ships have 24 million recorded turret slots. A tank battle took 0.9 s and 119 MiB instead of 0.7 s and 73 MiB. Views and turret slots share `Limits.views`.
 
 Other threads run during `open`, `reconstruct` and `world_at`, and reports can be shared between threads. A reconstruction cannot be interrupted with Ctrl+C before it ends.
 

@@ -10,11 +10,14 @@ use pyo3::prelude::*;
 
 mod errors;
 mod events;
+mod mission;
 mod names;
 mod players;
+mod projectiles;
 mod recording;
 mod records;
 mod report;
+mod turrets;
 mod values;
 mod vehicles;
 
@@ -28,7 +31,17 @@ mod _wrpl {
         VehicleReference, VehicleStatus,
     };
     #[pymodule_export]
+    use crate::mission::{
+        Area, Capture, MatchState, Mission, MissionEvent, Objective, ObjectiveId, ObjectiveState,
+        TeamState,
+    };
+    #[pymodule_export]
     use crate::players::{Player, PlayerEvent, PlayerVehicle};
+    #[pymodule_export]
+    use crate::projectiles::{
+        GuidanceTarget, Projectile, ProjectileCreation, ProjectileExplosion, ProjectileSample,
+        Weapon,
+    };
     #[pymodule_export]
     use crate::recording::{Part, Recording, open};
     #[pymodule_export]
@@ -36,7 +49,9 @@ mod _wrpl {
     #[pymodule_export]
     use crate::report::{Limits, Outcome, PartGap, Report, ResultRow, Results};
     #[pymodule_export]
-    use crate::values::{Moment, Observation, Packet, PlayerId, VehicleId};
+    use crate::turrets::{Turret, TurretAngles, TurretState};
+    #[pymodule_export]
+    use crate::values::{Moment, Observation, Packet, PlayerId, ProjectileId, VehicleId};
     #[pymodule_export]
     use crate::vehicles::{MotionSample, PlayerState, Vehicle, VehicleState, View, World};
 }

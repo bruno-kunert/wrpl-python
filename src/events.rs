@@ -12,7 +12,7 @@ use wrpl_reconstruct as wr;
 
 use crate::names::{self, Name, OTHER};
 use crate::report::Inner;
-use crate::values::{Packet, Vector, VehicleId, record, repr, text};
+use crate::values::{Packet, Vector, VehicleId, record, repr, text, vector};
 
 record! {
     /// A vehicle as a message names it.
@@ -185,10 +185,6 @@ record! {
         /// `Report.truncated` has `"event_details"`.
         parts: Vec<PartHealth>,
     }
-}
-
-fn vector([x, y, z]: [f32; 3]) -> Vector {
-    (x, y, z)
 }
 
 impl From<tl::HitFlight> for HitFlight {

@@ -147,7 +147,7 @@ impl Player {
     /// The latest camera and aim of the player's vehicle up to a moment, since it is the
     /// player's. Needs `reconstruct(views=True)`.
     fn view_at(&self, py: Python<'_>, when: &Bound<'_, PyAny>) -> PyResult<Observation> {
-        self.inner.weapons()?;
+        self.inner.need_views()?;
         observed_view(py, self.get().view_at(moment(when)?))
     }
 

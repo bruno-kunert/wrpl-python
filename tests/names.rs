@@ -7,7 +7,7 @@ use wrpl_reconstruct as wr;
 #[path = "../src/names.rs"]
 mod names;
 
-use names::{Name, OTHER, damage_role, unit_state};
+use names::{Name, OTHER, area_shape, damage_role, objective_status, phase, unit_state};
 
 const DOCUMENTED: &str = include_str!("../docs/names.md");
 
@@ -39,9 +39,10 @@ macro_rules! all {
 
 #[test]
 fn gaps() {
+    use wr::mission::{MissionGap, OutcomeGap};
     use wr::players::{HistoryGap, VehicleGap};
     use wr::timeline::TargetGap;
-    use wr::{AssociationGap, CutoffStatus, EntityGap, mission::OutcomeGap, weapons::ViewGap};
+    use wr::{AssociationGap, CutoffStatus, EntityGap, weapons::ViewGap};
 
     check(
         "",
@@ -76,6 +77,67 @@ fn gaps() {
             CurrentNotConfirmed),
     );
     check("", all!(OutcomeGap: NotRecorded Conflict));
+    check("", all!(MissionGap: NotObserved Ended MissingPart Replaced));
+}
+
+#[test]
+fn mission() {
+    use wr::mission::{AirfieldPlace, AreaShape, ObjectiveClass, ObjectiveKind, SessionState};
+    use wr::wrpl::reflection::ObjectiveStatus;
+
+    check("", all!(ObjectiveClass: Zone Airfield Task));
+    let area = || wr::mission::ZoneArea {
+        index: 0,
+        shapes: Vec::new(),
+    };
+    let place = AirfieldPlace::Areas;
+    for (kind, name) in [
+        (ObjectiveKind::CaptureZone(area()), "capture_zone"),
+        (ObjectiveKind::BombingZone(area()), "bombing_zone"),
+        (ObjectiveKind::OtherZone("ExitZone", area()), "exit_zone"),
+        (ObjectiveKind::OtherZone("RearmZone", area()), "rearm_zone"),
+        (
+            ObjectiveKind::OtherZone("PickupZone", area()),
+            "pickup_zone",
+        ),
+        (ObjectiveKind::OtherZone("NewZone", area()), OTHER),
+        (ObjectiveKind::Airfield { name: None, place }, "airfield"),
+    ] {
+        assert_eq!(kind.name(), name);
+        assert!(DOCUMENTED.contains(&format!("`{name}`")), "{name}");
+    }
+    let states: &[_] = all!(SessionState: HasLeft ReadyToStart InRespawn InFlight);
+    let statuses: &[_] = all!(ObjectiveStatus: Reset Active Completed Failed);
+    let shapes: &[_] = all!(AreaShape: Sphere Box Cylinder Point Polygon);
+    let names = states.iter().map(|&s| (phase(s), snake(s)));
+    let names = names.chain(statuses.iter().map(|&s| (objective_status(s), snake(s))));
+    for (name, variant) in names.chain(shapes.iter().map(|&s| (area_shape(s), snake(s)))) {
+        assert_eq!(name, variant);
+        assert!(DOCUMENTED.contains(&format!("`{name}`")), "{name}");
+    }
+    assert_eq!(phase(SessionState::Other(9)), "other_9");
+    assert_eq!(objective_status(ObjectiveStatus::Unknown(-1)), "unknown_-1");
+    assert_eq!(area_shape(AreaShape::Unknown(9)), "unknown_9");
+}
+
+#[test]
+fn projectiles() {
+    use wr::projectiles::{GuidanceKind, ProjectileClass, ProjectileEnd};
+
+    check(
+        "",
+        all!(ProjectileClass: Rocket Bomb Torpedo Payload Jettisoned),
+    );
+    check(
+        "",
+        all!(GuidanceKind: Optical OpticalFlow Laser Radar Sonar Sns Saclos Mclos),
+    );
+    check("", all!(ProjectileEnd: Explosion Removal Open));
+    // The parser's names of the game's weapon classes are given as they are.
+    let triggers = wr::wrpl::weapon::TRIGGERS;
+    for name in triggers {
+        assert!(DOCUMENTED.contains(&format!("`{name}`")), "{name}");
+    }
 }
 
 #[test]

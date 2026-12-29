@@ -1,6 +1,6 @@
 # Names
 
-Gaps, states and kinds are strings. Each is mapped by hand to a variant of the Rust library in `src/names.rs`, `src/events.rs` or `src/players.rs`. A release that renames one says so. New ones can be added, so do not treat a list as complete. A variant that this version of the package does not know is `other`, among the issues also `timeline_other` and `views_other`.
+Gaps, states and kinds are strings. Each is mapped by hand to a variant of the Rust library in `src/names.rs`, `src/events.rs`, `src/players.rs` or `src/mission.rs`. A release that renames one says so. New ones can be added, so do not treat a list as complete. A variant that this version of the package does not know is `other`, among the issues also `timeline_other` and `views_other`.
 
 ## Why a value is not known
 
@@ -8,15 +8,15 @@ Gaps, states and kinds are strings. Each is mapped by hand to a variant of the R
 
 | Reason | Meaning | Raised by |
 |---|---|---|
-| `not_observed` | Nothing was recorded up to the moment | Players, views |
-| `missing_part` | The moment is in a missing part, or nothing was recorded since a missing part or a seek entry. For players and views also a time before the seek entry | All |
-| `untimed` | The packet clock does not tell, because it goes back or a packet has none. A lookup by packet has no such gap | Players, views |
-| `replaced` | Another account took the slot before | `bot_flag_at` |
+| `not_observed` | Nothing was recorded up to the moment | Players, views, turrets, mission |
+| `missing_part` | The moment is in a missing part, or nothing was recorded since a missing part or a seek entry. For players, views, turrets and the mission also a time before the seek entry | All |
+| `untimed` | The packet clock does not tell, because it goes back or a packet has none. A lookup by packet has no such gap | Players, views, turrets, mission |
+| `replaced` | Another account took the slot, or another definition the index of the objective | `bot_flag_at`, `Objective.state_at` |
 | `timeline_ended` | A limit ended the timeline before the moment, or left out the record of the player | Players |
 | `no_vehicle` | The player has no established vehicle | `Player.view_at` |
-| `removed` | The vehicle was removed | Views |
-| `ended` | A limit ended the views, or the timeline for a player, before the moment | Views |
-| `beyond_observed_time` | The recording never reached the time. Players and views do not check this and give the last value, so compare with `Report.end_ms` | World |
+| `removed` | The vehicle was removed | Views, turrets |
+| `ended` | A limit ended the list, or for `Player.view_at` the timeline, before the moment | Views, turrets, mission |
+| `beyond_observed_time` | The recording never reached the time. The others do not check this and give the last value, so compare with `Report.end_ms` | World |
 | `no_replay_time` | No packet has a clock. From `resolve` also a time before the first packet, where `world_at` gives an empty world and `Vehicle.state_at` gives `None` | World |
 | `incomplete_tail` | The recording ended early, and the time is not before its end | World |
 | `clock_regression` | The clock goes back somewhere in the recording, so no time is accepted. Use a packet | World |
@@ -25,6 +25,8 @@ Gaps, states and kinds are strings. Each is mapped by hand to a variant of the R
 
 - Players: `Report.player_at`, `Player.statistic_at`, `Player.bot_flag_at` and `Player.vehicle_at`, which gives `None` instead of `not_observed`.
 - Views: `Player.view_at` and `Vehicle.view_at`.
+- Turrets: `Vehicle.turrets_at`.
+- Mission: `Mission.match_at`, `Mission.team_at` and `Objective.state_at`.
 - World: `Report.world_at`, `Report.resolve` and `Vehicle.state_at`.
 
 The library's other names `observed_prefix`, `includes_untimed_packets` and `not_requested` are no reasons: `Moment.is_exact` and `NotRequestedError` say the same.
@@ -35,6 +37,8 @@ The library's other names `observed_prefix`, `includes_untimed_packets` and `not
 
 - For a unit reference `no_unit`, `alternate_table` (a table whose units are not decoded), `unsupported` (a reference without a known meaning), `unbound` (no live vehicle has the index), `ambiguous` (several have it) and `before_entry` (it can be from before a seek entry or missing part).
 - For an entity `not_observed`, `removed`, `different_generation` (its number is used by another one) and `before_entry`.
+
+`Projectile.launcher.gap` has the names for an entity.
 
 `PlayerState.gap`: `episode_ended`, `missing_unit_storage` (the entity is not known to be a vehicle), `missing_owner`, `different_owner`, `current_not_confirmed`, or `entity_at_observation_` with one of the four names for an entity.
 
@@ -54,7 +58,37 @@ The library's other names `observed_prefix`, `includes_untimed_packets` and `not
 | `provenance` | `observed`, `reconstructed` |
 | `PlayerEvent.basis` | `action`, `report`, `state`, `transition`, `statistic` |
 | `MotionSample.carrier` | `aircraft`, `f074`, `f073` |
+| `TurretState.carrier` | `f074`, `f073` |
 | `MotionSample.frame` | `absolute`, `datum_relative_height` |
+
+## Mission
+
+| Attribute | Names |
+|---|---|
+| `ObjectiveId.category` | `zone`, `airfield`, `task` |
+| `Objective.kind` | `capture_zone`, `bombing_zone`, `exit_zone`, `rearm_zone`, `pickup_zone`, `airfield`, `task`, `other` for another class of zone |
+| `Area.shape` | `sphere`, `box`, `cylinder`, `point`, `polygon`, `unknown_N` for another recorded value N |
+| `MatchState.phase` | `ready_to_start`, `in_respawn`, `in_flight`, `has_left`, `other_N` for another recorded value N |
+| `ObjectiveState.status` | `reset`, `active`, `completed`, `failed`, `unknown_N` for another recorded value N |
+
+`MissionEvent.kind` says what `before` and `after` are:
+
+| Kind | Values |
+|---|---|
+| `phase`, `time_left` | As in `MatchState` |
+| `tickets`, `zone_score`, `team_score` | As in `TeamState`, of `team` |
+| `owner`, `progress`, `capturing`, `integrity`, `flags`, `active`, `status` | As in `ObjectiveState`, of `objective` |
+| `defined`, `area_changed`, `zone_reset`, `debriefing` | None. `debriefing` is a client that is sent to its results |
+
+## Projectiles
+
+| Attribute | Names |
+|---|---|
+| `Projectile.kind` | `rocket`, `bomb`, `torpedo`, `payload`, `jettisoned` |
+| `Projectile.guidance` | `optical`, `optical_flow`, `laser`, `radar`, `sonar`, `sns` (satellite navigation), `saclos`, `mclos` |
+| `Projectile.end` | `explosion`, `removal`, `open` |
+
+`Weapon.trigger_name` is the game's name of a weapon class, as the parser gives it: `machine gun`, `cannon`, `additional gun`, `rockets`, `bombs`, `mines`, `torpedoes`, `atgm`, `aam`, `guided bombs`, `fuel tanks`, `boosters`, `undercarriage`, `airdrops`, `countermeasures`, `towed decoys`, `special gun`, `smoke`, `targetingPod`, and `gunnerN` from 19 on.
 
 ## Statistics
 
@@ -70,6 +104,6 @@ The library's other names `observed_prefix`, `includes_untimed_packets` and `not
 - Vehicles and owners: `missing_unit_index`, `invalid_unit_index`, `malformed_unit_index`, `malformed_unit_type`, `malformed_owner_slot`, `malformed_owner_current`, `malformed_unit_version`, `model_too_long`, `unit_index_unbound`, `unit_index_ambiguous`, `missing_unit_storage`, `unknown_owner_slot`, `missing_owner`, `player_owner_disagrees`, `player_current_not_confirmed`.
 - After a seek entry or a missing part: `entity_before_entry`, `ecs_registry_before_entry`, `unit_index_before_entry`, `ground_base_before_entry`, `reference_identity_before_entry`.
 - Timeline: `timeline_message_decode`, `timeline_hit_context_detail`, `timeline_ecs_message_decode`, `timeline_damage_baseline_reset`, `timeline_account_changed`, `timeline_damage_without_episode`, `timeline_player_record_omitted`, `timeline_message_limit`, `timeline_repeat_window_full`, `timeline_damage_baseline_budget`, `timeline_part_changes_omitted`, `timeline_chat_decode`, `timeline_text_budget`.
-- Others: `views_decode`, `views_` with a name from above, `projectiles_decode`, `mission_decode`, `mission_undefined_objective`.
+- Others: `views_decode`, `views_` with a name from above, `projectiles_decode`, `projectiles_unattached` (samples and explosions of no known projectile), `mission_decode`, `mission_undefined_objective`. With `turrets=True`, `views_` also counts turret records.
 
 The kinds of events are `Literal` types in the [stub](../python/wrpl/_wrpl.pyi), and [`Report.truncated`](../src/report.rs) describes its names in its docstring.

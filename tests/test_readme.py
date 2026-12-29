@@ -17,5 +17,12 @@ def test_code(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str
     for block in blocks:
         exec(compile(block, "README.md", "exec"), names)
     printed = capsys.readouterr().out
-    for text in ("winner: 2", "demo/truck", "aim not known: not_observed", "731.0 m from"):
+    for text in (
+        "winner: 2",
+        "demo/truck",
+        "aim not known: not_observed",
+        "731.0 m from",
+        "zone 0",
+        "aam from",
+    ):
         assert text in printed

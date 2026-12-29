@@ -17,7 +17,35 @@ The library's joins borrow the report, and the players borrow the joins. `self_c
 
 Nothing changes after a reconstruction. All classes are frozen and none refers to another Python object in a way that could form a cycle. This crate has no `unsafe` code of its own.
 
-Small values are copied instead: samples, views, identities, packets and the details of events. They do not keep the report alive.
+Small values are copied instead: samples, views, turret states, identities, packets, and events of the mission and their details. They do not keep the report alive.
+
+## Directions
+
+Five recorded directions are kept apart, because none can stand for another:
+
+| Direction | Attribute |
+|---|---|
+| Heading of a vehicle | `MotionSample.orientation`, `+x` of the body |
+| Aim that the player's client sends | `View.aim` |
+| Camera | `View.camera`, `+z` |
+| Where a turret points | `Turret.current` |
+| Where the turret is being driven to | `Turret.commanded` |
+
+Turret angles are relative to a mount that is recorded only for slot 0 of tanks. Only there `TurretAngles.direction` is given, as in `wrpl-export`.
+
+## Lookups if the clock is not in order
+
+A packet always names one state. A time that lies between the lower and the higher clock of a step back names two, so no lookup answers it.
+
+Lookups of players, views, turrets and the mission also refuse a time as `untimed` if the next record in their list has no clock. For the mission this is the next record of any team or objective, so it refuses more than necessary. Lookups of the world include such packets, and `resolve` tells it with `Moment.is_exact`. The library differs in how much else it refuses:
+
+| Lookup by time | Refused |
+|---|---|
+| Players, views, turrets | Only the ambiguous times, as `untimed` |
+| Mission | Nothing in the library, which takes the last packet with a clock up to the time. This package refuses the ambiguous times as `untimed` (`src/mission.rs`) |
+| World, `resolve` | Every time of the recording, as `clock_regression` |
+
+To play such a recording, step through packets. `World.time_ms` is the clock to show, and [`replay_page.py`](../examples/replay_page.py) does this for all recordings. Do not sort packets by time.
 
 ## Interpreter lock
 
