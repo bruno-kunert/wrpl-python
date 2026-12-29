@@ -11,6 +11,11 @@ which are in the table below.
 The Linux wheel uses glibc and `libgcc_s` of the system, and the Windows wheel the C runtime of
 Python and Windows. Neither is in a wheel.
 
+The linker of MSVC puts startup code of the Microsoft C runtime (`msvcrt.lib`) into the Windows
+extension, as into other DLLs. It belongs to Microsoft and is not under the licenses of this
+project. Microsoft documents this linking, but its lists of redistributable files do not name
+the library. Whether its terms set conditions for this code in a finished DLL is not resolved.
+
 The extension links these crates, `portable-atomic` only on other platforms. `self_cell` is used
 under Apache-2.0.
 

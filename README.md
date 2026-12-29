@@ -13,14 +13,13 @@ This is an early release. Names can still change in a minor release before 1.0.
 
 ## Installation
 
-The [releases](https://github.com/bruno-kunert/wrpl-python/releases) have wheels for CPython 3.11 and later on x86_64, for Windows and for Linux with glibc 2.28 or later. A wheel needs no other package, no Rust and no network:
-
 ```
-pip install wrpl-0.1.0-cp311-abi3-win_amd64.whl
-pip install wrpl-0.1.0-cp311-abi3-manylinux_2_28_x86_64.whl
+pip install wrpl
 ```
 
-From source, with Rust 1.89 or later and Git:
+There are wheels for CPython 3.11 and later on x86_64, for Windows and for Linux with glibc 2.28 or later. They need no other package and no Rust. The [releases](https://github.com/bruno-kunert/wrpl-python/releases) have the same files. Elsewhere pip builds from source, which needs Rust 1.89 or later and Git.
+
+From the repository:
 
 ```
 pip install git+https://github.com/bruno-kunert/wrpl-python@v0.1.0
