@@ -1,0 +1,32 @@
+[package]
+name = "wrpl-python"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.89"
+description = "Python bindings for the WRPL replay parser and reconstruction library"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/bruno-kunert/wrpl-python"
+publish = false
+
+[lib]
+name = "_wrpl"
+crate-type = ["cdylib"]
+# There is nothing to test without a Python interpreter. `tests/names.rs` needs none.
+test = false
+doctest = false
+
+[dependencies]
+# Tag v0.3.0. Its re-export of the parser (tag v0.2.2, 95bb3c0) is the only one used, as
+# types of another `wrpl` dependency would not fit.
+wrpl-reconstruct = { version = "0.3.0", git = "https://github.com/bruno-kunert/wrpl-reconstruct.git", rev = "39b3d14b929d4c2922bb8556cc6f8218812f8f42" }
+pyo3 = { version = "0.30.1", features = ["abi3-py311"] }
+# Keeps a report together with the joins that borrow it.
+self_cell = "1.3"
+
+[lints.rust]
+unsafe_code = "deny"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = "symbols"

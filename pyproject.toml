@@ -1,0 +1,71 @@
+[build-system]
+requires = ["maturin>=1.9.4,<2"]
+build-backend = "maturin"
+
+[project]
+name = "wrpl"
+# The version is in Cargo.toml.
+dynamic = ["version"]
+description = "Python bindings for the WRPL replay parser and reconstruction library"
+readme = "README.md"
+requires-python = ">=3.11"
+license = "MIT OR Apache-2.0"
+license-files = ["LICENSE-*", "THIRD-PARTY-NOTICES.md", "licenses/*"]
+keywords = ["war-thunder", "replay", "wrpl"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Operating System :: Microsoft :: Windows",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Programming Language :: Python :: 3.15",
+    "Programming Language :: Python :: Implementation :: CPython",
+    "Programming Language :: Rust",
+    "Typing :: Typed",
+]
+
+[project.urls]
+Repository = "https://github.com/bruno-kunert/wrpl-python"
+
+[project.optional-dependencies]
+plot = ["matplotlib>=3.8"]
+
+[dependency-groups]
+dev = ["matplotlib>=3.8", "maturin==1.17.3", "mypy==2.5.0", "pytest==9.2.0", "ruff==0.17.8"]
+
+[tool.maturin]
+module-name = "wrpl._wrpl"
+python-source = "python"
+strip = true
+include = [
+    { path = "CONTRIBUTING.md", format = "sdist" },
+    { path = "docs/*", format = "sdist" },
+    { path = "examples/*", format = "sdist" },
+    { path = "tests/**/*", format = "sdist" },
+    { path = "tools/*", format = "sdist" },
+]
+exclude = [".git*", ".github/**/*", "**/__pycache__/**", "dist/**/*", ".venv/**/*"]
+
+# It names the directory of the build. The third-party notices list the crates.
+[tool.maturin.sbom]
+rust = false
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "SIM", "RUF"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["conftest", "wrpl"]
+
+[tool.mypy]
+strict = true
+python_version = "3.11"

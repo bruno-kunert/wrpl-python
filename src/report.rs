@@ -1,0 +1,677 @@
+//! One reconstruction and what holds it.
+
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
+use pyo3::exceptions::{PyKeyError, PyValueError};
+use pyo3::prelude::*;
+use self_cell::self_cell;
+use wr::combat::{Combat, CombatKind};
+use wr::mission::Outcome as WrOutcome;
+use wr::players::{Player as WrPlayer, Players};
+use wr::stats::FinalResults;
+use wr::timeline::{GameplayEvent, Timeline, TimelineIssue};
+use wr::weapons::{View, Weapons};
+use wr::wrpl::recording::{PartSource, Recording};
+use wrpl_reconstruct as wr;
+
+use crate::errors;
+use crate::names::Name;
+use crate::players::Player;
+use crate::records::{List, Records};
+use crate::values::{Moment, Packet, PlayerId, VehicleId, moment, record, repr};
+use crate::vehicles::{Vehicle, World};
+
+type AssignedPlayers<'a> = Option<Players<'a>>;
+
+self_cell!(
+    /// A report with the joins of its lists, which borrow it.
+    struct Joined {
+        owner: wr::Report,
+        #[covariant]
+        dependent: Combat,
+    }
+);
+
+self_cell!(
+    /// The joins with the players, which borrow them.
+    struct Assigned {
+        owner: Joined,
+        #[covariant]
+        dependent: AssignedPlayers,
+    }
+);
+
+/// Limits for the lists of a report. The first records are kept up to a limit, and
+/// `Report.truncated` names each list that lost some. The defaults are above what any of
+/// 127 examined recordings needs.
+#[pyclass(frozen, eq, get_all, module = "wrpl")]
+#[derive(Clone, Copy, PartialEq)]
+pub struct Limits {
+    /// All lists together, in bytes. Neither a limit of the memory of the process nor of
+    /// the Python objects.
+    pub retained_bytes: usize,
+    pub timeline_events: usize,
+    pub motion_samples: usize,
+    pub world_changes: usize,
+    pub views: usize,
+    /// Of missiles and other projectiles, which tell who launched what hit.
+    pub projectile_samples: usize,
+    pub mission_events: usize,
+    /// Live entities, and numbers of entities ever used. More raise `LimitError`. It also
+    /// cuts `Report.vehicles`.
+    pub entities: usize,
+}
+
+impl Default for Limits {
+    fn default() -> Self {
+        Self {
+            retained_bytes: 1 << 30,
+            timeline_events: 1_000_000,
+            motion_samples: 10_000_000,
+            world_changes: 2_000_000,
+            views: 40_000_000,
+            projectile_samples: 4_000_000,
+            mission_events: 200_000,
+            entities: 65_536,
+        }
+    }
+}
+
+#[pymethods]
+impl Limits {
+    #[new]
+    #[pyo3(signature = (*, retained_bytes = None, timeline_events = None, motion_samples = None,
+        world_changes = None, views = None, projectile_samples = None, mission_events = None, entities = None))]
+    #[expect(clippy::too_many_arguments, reason = "keyword arguments")]
+    fn new(
+        retained_bytes: Option<usize>,
+        timeline_events: Option<usize>,
+        motion_samples: Option<usize>,
+        world_changes: Option<usize>,
+        views: Option<usize>,
+        projectile_samples: Option<usize>,
+        mission_events: Option<usize>,
+        entities: Option<usize>,
+    ) -> PyResult<Self> {
+        // The library takes 0 as not requested.
+        let above_0 = |limit: Option<usize>, default| match limit {
+            Some(0) => Err(PyValueError::new_err("only retained_bytes can be 0")),
+            limit => Ok(limit.unwrap_or(default)),
+        };
+        let all = Self::default();
+        Ok(Self {
+            retained_bytes: retained_bytes.unwrap_or(all.retained_bytes),
+            timeline_events: above_0(timeline_events, all.timeline_events)?,
+            motion_samples: above_0(motion_samples, all.motion_samples)?,
+            world_changes: above_0(world_changes, all.world_changes)?,
+            views: above_0(views, all.views)?,
+            projectile_samples: above_0(projectile_samples, all.projectile_samples)?,
+            mission_events: above_0(mission_events, all.mission_events)?,
+            entities: above_0(entities, all.entities)?,
+        })
+    }
+
+    fn __repr__(slf: &Bound<'_, Self>) -> PyResult<String> {
+        let fields = [
+            "retained_bytes",
+            "timeline_events",
+            "motion_samples",
+            "world_changes",
+            "views",
+            "projectile_samples",
+            "mission_events",
+            "entities",
+        ];
+        repr(slf, &fields)
+    }
+}
+
+/// What a report was asked for.
+pub struct Request {
+    pub timeline: bool,
+    pub world: bool,
+    pub views: bool,
+    pub names: bool,
+    pub chat: bool,
+    pub seek_part: Option<u16>,
+    pub limits: Limits,
+}
+
+impl Request {
+    fn options(&self) -> wr::Options {
+        let limits = &self.limits;
+        let keep = |requested, limit: usize| if requested { limit } else { 0 };
+        wr::Options {
+            max_events: 0,
+            max_entities: limits.entities,
+            max_track_points: keep(self.world, limits.motion_samples),
+            max_world_changes: keep(self.world, limits.world_changes),
+            max_timeline_events: keep(self.timeline, limits.timeline_events),
+            max_weapon_observations: keep(self.views, limits.views),
+            weapon_records: wr::weapons::WeaponRecords {
+                views: true,
+                ..wr::weapons::WeaponRecords::NONE
+            },
+            // A hit also belongs to the player whose vehicle launched the projectile.
+            max_projectile_samples: keep(self.timeline, limits.projectile_samples),
+            // For the outcome, which is one of the players.
+            max_mission_events: keep(self.timeline, limits.mission_events),
+            max_retained_bytes: limits.retained_bytes,
+            ..wr::Options::default()
+        }
+    }
+}
+
+/// Whether the history of the world ends before the last packet. The library tells it only
+/// in a lookup, so this looks up an entity that is never there.
+fn is_world_truncated(report: &wr::Report) -> bool {
+    let nothing = wr::Episode {
+        entity: wr::wrpl::ecs::EntityId(0),
+        first_packet: 0,
+    };
+    let state = report.vehicle_at(nothing, wr::Moment::Packet(u64::MAX));
+    state == Err(wr::CutoffStatus::NotRetained)
+}
+
+/// The names in `Report.truncated`.
+fn truncated(
+    report: &wr::Report,
+    results: Option<&FinalResults>,
+    is_world_requested: bool,
+) -> Vec<&'static str> {
+    let has = |issues: &[TimelineIssue]| {
+        let timeline = report.timeline.as_ref();
+        timeline.is_some_and(|t| issues.iter().any(|issue| t.issues.contains_key(issue)))
+    };
+    let details = [
+        TimelineIssue::MessageLimit,
+        TimelineIssue::RepeatWindowFull,
+        TimelineIssue::DamageBaselineBudget,
+        TimelineIssue::PartChangesOmitted,
+    ];
+    let timeline = report.timeline.as_ref().map_or(0, |t| t.omitted_events);
+    let projectiles = report.projectiles.as_ref().map_or(0, |p| p.omitted);
+    let mission = report.mission.as_ref().map_or(0, |m| m.omitted);
+    let views = report.weapons.as_ref().map_or(0, |w| w.omitted);
+    let motion = is_world_requested && report.coverage.omitted_track_points > 0;
+    let lists = [
+        ("timeline", timeline > 0),
+        ("event_details", has(&details)),
+        ("player_records", has(&[TimelineIssue::PlayerRecordOmitted])),
+        ("projectiles", projectiles > 0),
+        ("mission", mission > 0),
+        ("motion", motion),
+        ("world", is_world_requested && is_world_truncated(report)),
+        ("views", views > 0),
+        ("vehicles", report.coverage.omitted_vehicles > 0),
+        ("results", results.is_some_and(|r| r.omitted_rows > 0)),
+    ];
+    let cut = lists.into_iter().filter(|&(_, is_cut)| is_cut);
+    cut.map(|(name, _)| name).collect()
+}
+
+/// What every object of a report shares.
+pub struct Inner {
+    assigned: Assigned,
+    results: Result<Option<FinalResults>, wr::RecordingError>,
+    /// The player of each row of `results`.
+    row_players: Vec<Option<wr::players::PlayerId>>,
+    /// The entries of each player that are events of the timeline. The others are about
+    /// projectiles.
+    histories: Vec<Vec<usize>>,
+    pub truncated: Vec<&'static str>,
+    world: bool,
+    pub names: bool,
+    pub chat: bool,
+}
+
+impl Inner {
+    /// Runs without the interpreter.
+    pub fn new<S: PartSource>(
+        recording: &Recording<S>,
+        request: &Request,
+    ) -> Result<Self, wr::RecordingError> {
+        let options = request.options();
+        let report = match request.seek_part {
+            Some(part) => wr::reconstruct_from_seek(recording, part, options)?,
+            None => wr::reconstruct(recording, options)?,
+        };
+        let results = report.final_results(recording);
+        let last = results.as_ref().ok().and_then(Option::as_ref);
+        let truncated = truncated(&report, last, request.world);
+        let joined = Joined::new(report, wr::Report::combat);
+        let assigned = Assigned::new(joined, |joined| joined.borrow_dependent().players());
+        let mut row_players = Vec::new();
+        if let (Ok(Some(results)), Some(players)) = (&results, assigned.borrow_dependent()) {
+            row_players.resize(results.rows.len(), None);
+            for (player, row) in players.list().iter().zip(players.results(results)) {
+                let is_row = |other: &_| row.is_some_and(|row| std::ptr::eq(row, other));
+                if let Some(place) = results.rows.iter().position(is_row) {
+                    row_players[place] = Some(player.id);
+                }
+            }
+        }
+        let players = assigned.borrow_dependent().as_ref();
+        let histories = players.map_or(&[][..], |players| players.list());
+        let histories = histories.iter().map(|player| {
+            let entries = player.history.iter().enumerate();
+            let events = entries.filter(|(_, e)| matches!(e.source.kind, CombatKind::Gameplay(_)));
+            events.map(|(i, _)| i).collect()
+        });
+        let histories = histories.collect();
+        Ok(Self {
+            assigned,
+            results,
+            row_players,
+            histories,
+            truncated,
+            world: request.world,
+            names: request.names,
+            chat: request.chat,
+        })
+    }
+
+    pub fn report(&self) -> &wr::Report {
+        self.assigned.borrow_owner().borrow_owner()
+    }
+
+    /// Empty without a timeline. `Report.players` raises then.
+    pub fn players(&self) -> &[WrPlayer<'_>] {
+        let players = self.assigned.borrow_dependent().as_ref();
+        players.map_or(&[], |players| players.list())
+    }
+
+    /// The places in the library's history of a player that `Player.history` lists.
+    pub fn history(&self, player: usize) -> &[usize] {
+        &self.histories[player]
+    }
+
+    pub fn timeline(&self) -> &[GameplayEvent] {
+        let timeline = self.report().timeline.as_ref();
+        timeline.map_or(&[], |timeline| &timeline.events)
+    }
+
+    pub fn need_timeline(&self) -> PyResult<&Timeline> {
+        let timeline = self.report().timeline.as_ref();
+        timeline.ok_or_else(|| errors::not_requested("timeline=True"))
+    }
+
+    fn need_players(&self) -> PyResult<&Players<'_>> {
+        let players = self.assigned.borrow_dependent().as_ref();
+        players.ok_or_else(|| errors::not_requested("timeline=True"))
+    }
+
+    pub fn need_world(&self) -> PyResult<()> {
+        match self.world {
+            true => Ok(()),
+            false => Err(errors::not_requested("world=True")),
+        }
+    }
+
+    pub fn weapons(&self) -> PyResult<&Weapons> {
+        let weapons = self.report().weapons.as_ref();
+        weapons.ok_or_else(|| errors::not_requested("views=True"))
+    }
+
+    pub fn views(&self, vehicle: usize) -> &[wr::Observation<View>] {
+        let weapons = self.report().weapons.as_ref();
+        weapons.map_or(&[], |weapons| &weapons.vehicles[vehicle].views)
+    }
+
+    fn row(&self, place: usize, row: &wr::stats::ResultRow) -> ResultRow {
+        let player = self.row_players.get(place).copied().flatten();
+        let gap = if self.report().timeline.is_none() {
+            "not_requested"
+        } else if self.truncated.contains(&"player_records") {
+            "player_records_truncated"
+        } else {
+            "no_single_player"
+        };
+        ResultRow {
+            player: player.map(Into::into),
+            player_gap: player.is_none().then_some(gap),
+            team: row.team,
+            statistics: row
+                .values
+                .iter()
+                .map(|(stat, &value)| (stat.name(), value))
+                .collect(),
+        }
+    }
+
+    pub fn results(&self) -> PyResult<Option<&FinalResults>> {
+        let results = self.results.as_ref();
+        let results = results.map_err(|error| errors::recording(error, ""))?;
+        Ok(results.as_ref())
+    }
+
+    pub fn result_of(&self, player: wr::players::PlayerId) -> PyResult<Option<ResultRow>> {
+        let mut players = self.row_players.iter();
+        let place = players.position(|&row| row == Some(player));
+        let rows = self.results()?.map_or(&[][..], |results| &results.rows);
+        Ok(place.map(|place| self.row(place, &rows[place])))
+    }
+}
+
+record! {
+    /// A row of the final results.
+    ResultRow {
+        player: Option<PlayerId>,
+        /// Why there is no `player`: `"no_single_player"` if the account is of none or of
+        /// several, `"not_requested"` without a timeline, or `"player_records_truncated"`.
+        player_gap: Option<&'static str>,
+        team: Option<i32>,
+        statistics: BTreeMap<&'static str, i32>,
+    }
+}
+
+record! {
+    /// The last results section of the parts read.
+    Results {
+        part: u16,
+        /// Whether these are the results at the end of the recording, and not earlier
+        /// ones.
+        is_final: bool,
+        /// `"success"`, `"fail"` or `"other"`. In a client recording the result of the
+        /// recorder's team. In a server recording it says nothing about the teams.
+        status: Option<&'static str>,
+        rows: Vec<ResultRow>,
+        /// Rows that a limit left out.
+        omitted_rows: usize,
+    }
+}
+
+record! {
+    /// What the recording says about the end of the match. The records are independent of
+    /// each other.
+    Outcome {
+        /// The team that the results or the awards name as the winner.
+        winner: Option<u8>,
+        /// Why there is no `winner`: `"conflict"`, `"results_unreadable"` if the results do
+        /// not decode and no award names one, or `"not_recorded"`. A record can also be in a
+        /// missing part or beyond a limit, see `Report.reached_end` and `truncated`.
+        winner_gap: Option<&'static str>,
+        /// Only of client recordings.
+        recorder_team: Option<u8>,
+        recorder_status: Option<&'static str>,
+        /// How many players of each team got an award that only winners get.
+        win_awards: BTreeMap<u8, usize>,
+        /// Teams whose last recorded tickets are 0. By itself no result.
+        teams_without_tickets: Vec<u32>,
+        debriefing: Option<Packet>,
+    }
+}
+
+impl From<WrOutcome> for Outcome {
+    fn from(outcome: WrOutcome) -> Self {
+        let winner = outcome.winner();
+        Self {
+            winner: winner.ok().map(|team| team.0),
+            winner_gap: winner.err().map(Name::name),
+            recorder_team: outcome.recorder.map(|(team, _)| team.0),
+            recorder_status: outcome.recorder.map(|(_, status)| status.name()),
+            win_awards: outcome.win_awards.iter().map(|(t, &n)| (t.0, n)).collect(),
+            teams_without_tickets: outcome
+                .without_tickets
+                .iter()
+                .map(|(t, _)| t.0.into())
+                .collect(),
+            debriefing: outcome.debriefing.map(Into::into),
+        }
+    }
+}
+
+record! {
+    /// A place where parts are missing between two that were read.
+    PartGap {
+        from_part: u16,
+        to_part: u16,
+        /// The first packet after the gap.
+        next: Option<Packet>,
+        /// The packet clock before and after the gap.
+        last_ms: Option<u32>,
+        next_ms: Option<u32>,
+    }
+}
+
+/// The result of reading a recording once.
+#[pyclass(frozen, module = "wrpl")]
+pub struct Report {
+    pub inner: Arc<Inner>,
+}
+
+#[pymethods]
+impl Report {
+    /// Whether the recording was followed to its end without a missing part. Seek
+    /// snapshots do not count.
+    #[getter]
+    fn reached_end(&self) -> bool {
+        self.inner.report().reached_end()
+    }
+
+    /// Whether it was also read from its start and without anomalies.
+    #[getter]
+    fn is_clean(&self) -> bool {
+        self.inner.report().is_clean()
+    }
+
+    /// Whether it was read from a seek part, so that everything before it is missing.
+    #[getter]
+    fn is_partial(&self) -> bool {
+        self.inner.report().is_partial()
+    }
+
+    #[getter]
+    fn part_gaps(&self) -> Vec<PartGap> {
+        let gap = |gap: &wr::PartGap| PartGap {
+            from_part: gap.from_part,
+            to_part: gap.to_part,
+            next: gap.next.map(Into::into),
+            last_ms: gap.last_ms,
+            next_ms: gap.next_ms,
+        };
+        self.inner.report().part_gaps.iter().map(gap).collect()
+    }
+
+    /// Why reading stopped, for example `"completed"` or `"missing_continuation"`.
+    #[getter]
+    fn stop_reason(&self) -> &'static str {
+        self.inner.report().completion.outcome.name()
+    }
+
+    /// The parts that were read, in this order.
+    #[getter]
+    fn visited_parts(&self) -> Vec<u16> {
+        self.inner.report().completion.visited_parts.clone()
+    }
+
+    #[getter]
+    fn packet_count(&self) -> u64 {
+        self.inner.report().completion.total_packets
+    }
+
+    /// The last packet clock.
+    #[getter]
+    fn end_ms(&self) -> Option<u32> {
+        self.inner.report().final_state.summary.through_ms
+    }
+
+    /// What was not decoded or not resolved, and how often. Most recordings have some.
+    #[getter]
+    fn issues(&self) -> BTreeMap<String, u64> {
+        let report = self.inner.report();
+        let mut all = BTreeMap::new();
+        // Issues without a name of their own share one.
+        let mut add = |name: String, count| {
+            if count > 0 {
+                *all.entry(name).or_default() += count;
+            }
+        };
+        for (issue, found) in &report.coverage.issues {
+            add(issue.name().into(), found.count);
+        }
+        for (issue, &count) in report.timeline.iter().flat_map(|t| &t.issues) {
+            add(issue.name().into(), count);
+        }
+        if let Some(weapons) = &report.weapons {
+            add("views_decode".into(), weapons.decode_errors);
+            for (issue, &count) in &weapons.unresolved {
+                add(format!("views_{}", issue.name()), count);
+            }
+        }
+        if let Some(projectiles) = &report.projectiles {
+            add("projectiles_decode".into(), projectiles.decode_errors);
+        }
+        if let Some(mission) = &report.mission {
+            add("mission_decode".into(), mission.decode_errors);
+            add("mission_undefined_objective".into(), mission.unresolved);
+        }
+        all
+    }
+
+    /// What a limit cut. `"timeline"` is events, `"event_details"` parts, repeats or
+    /// messages among them, `"player_records"` the records of replaced accounts,
+    /// `"projectiles"` the links from hits to launchers. The others are `"mission"`,
+    /// `"motion"`, `"world"`, `"views"`, `"vehicles"` and `"results"`. Empty if nothing was
+    /// left out.
+    #[getter]
+    fn truncated(&self) -> Vec<&'static str> {
+        self.inner.truncated.clone()
+    }
+
+    /// An estimate of the memory that the lists use.
+    #[getter]
+    fn retained_bytes(&self) -> u64 {
+        self.inner.report().retained.bytes
+    }
+
+    /// The slot of the client that made the recording. `None` for a server.
+    #[getter]
+    fn recorder_slot(&self) -> Option<u16> {
+        self.inner.report().recorder.map(|slot| slot.0)
+    }
+
+    /// Every account at every slot, in the order of `PlayerId`. Needs
+    /// `reconstruct(timeline=True)`.
+    #[getter]
+    fn players(&self) -> PyResult<Records> {
+        self.inner.need_players()?;
+        Ok(Records::new(&self.inner, List::Players))
+    }
+
+    /// Raises `KeyError` for an unknown player.
+    fn player(&self, id: &PlayerId) -> PyResult<Player> {
+        let players = self.inner.need_players()?.list();
+        let index = players.binary_search_by_key(id, |player| player.id.into());
+        let index = index.map_err(|_| PyKeyError::new_err(id.to_string()))?;
+        let inner = self.inner.clone();
+        Ok(Player { inner, index })
+    }
+
+    /// The player that has a slot at a moment.
+    fn player_at(&self, slot: u16, when: &Bound<'_, PyAny>) -> PyResult<Player> {
+        let players = self.inner.need_players()?;
+        let holder = players.at(wr::PlayerSlot(slot), moment(when)?);
+        self.player(&holder.map_err(errors::unavailable)?.id.into())
+    }
+
+    /// Every vehicle, in the order of `VehicleId`.
+    #[getter]
+    fn vehicles(&self) -> Records {
+        Records::new(&self.inner, List::Vehicles)
+    }
+
+    /// Raises `KeyError` for an unknown vehicle.
+    fn vehicle(&self, id: &VehicleId) -> PyResult<Vehicle> {
+        let vehicles = &self.inner.report().vehicles;
+        let index = vehicles.binary_search_by_key(&id.episode(), |v| v.episode);
+        let index = index.map_err(|_| PyKeyError::new_err(id.to_string()))?;
+        let inner = self.inner.clone();
+        Ok(Vehicle { inner, index })
+    }
+
+    /// Every gameplay event in packet order. Needs `reconstruct(timeline=True)`.
+    #[getter]
+    fn events(&self) -> PyResult<Records> {
+        self.inner.need_timeline()?;
+        Ok(Records::new(&self.inner, List::Events))
+    }
+
+    /// The final results. `None` if no part read has any. Raises `RecordingError` if they
+    /// do not decode.
+    #[getter]
+    fn results(&self) -> PyResult<Option<Results>> {
+        Ok(self.inner.results()?.map(|results| {
+            let rows = results.rows.iter().enumerate();
+            Results {
+                part: results.part,
+                is_final: results.is_final,
+                status: results.status.map(Name::name),
+                rows: rows
+                    .map(|(place, row)| self.inner.row(place, row))
+                    .collect(),
+                omitted_rows: results.omitted_rows,
+            }
+        }))
+    }
+
+    /// What the recording says about the winner. Needs `reconstruct(timeline=True)`.
+    #[getter]
+    fn outcome(&self) -> PyResult<Outcome> {
+        let players = self.inner.need_players()?;
+        let results = self.inner.results.as_ref();
+        let last = results.ok().and_then(Option::as_ref);
+        let mut outcome = Outcome::from(players.outcome(last));
+        // The results of a server name no winner.
+        let hides_winner = results.is_err() && self.inner.report().recorder.is_some();
+        if hides_winner && outcome.winner_gap == Some("not_recorded") {
+            outcome.winner_gap = Some("results_unreadable");
+        }
+        Ok(outcome)
+    }
+
+    /// The last packet up to a time, to look up several things at the same moment.
+    /// Lookups by packet are also faster. Raises `UnavailableError` with `no_replay_time` for
+    /// a time before the first packet. Needs `reconstruct(world=True)`.
+    fn resolve(&self, time_ms: &Bound<'_, PyAny>) -> PyResult<Moment> {
+        self.inner.need_world()?;
+        let found = self.inner.report().resolve(crate::values::time(time_ms)?);
+        match found.state {
+            Some(wr::Moment::Packet(packet)) => Ok(Moment {
+                packet,
+                is_exact: Some(found.status == wr::CutoffStatus::ObservedPrefix),
+            }),
+            _ => Err(errors::unavailable(found.status)),
+        }
+    }
+
+    /// The world at a moment. For a time, it can include packets without a clock, which
+    /// only `resolve` tells. Needs `reconstruct(world=True)`.
+    fn world_at(&self, py: Python<'_>, when: &Bound<'_, PyAny>) -> PyResult<World> {
+        self.inner.need_world()?;
+        let (inner, at) = (&*self.inner, moment(when)?);
+        let state = py.detach(|| inner.report().world_at(at));
+        Ok(World {
+            state: state.map_err(errors::unavailable)?,
+        })
+    }
+
+    /// The world after the last packet. It needs no option.
+    fn final_world(&self) -> World {
+        World {
+            state: self.inner.report().final_state.clone(),
+        }
+    }
+
+    fn __repr__(&self) -> String {
+        let report = self.inner.report();
+        let end = report.final_state.summary.through_ms;
+        let end = end.map_or("None".into(), |end| end.to_string());
+        let [clean, vehicles] = [
+            if report.is_clean() { "True" } else { "False" },
+            &report.vehicles.len().to_string(),
+        ];
+        format!("<Report end_ms={end} vehicles={vehicles} is_clean={clean}>")
+    }
+}

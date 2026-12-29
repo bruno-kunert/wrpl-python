@@ -1,0 +1,86 @@
+# Uploads files that "Release files" built earlier to PyPI. Builds nothing.
+#
+# Start it by hand on the tag of the release. The job in the environment `pypi` then waits
+# for the approval of its reviewer.
+name: Publish to PyPI
+
+on:
+  workflow_dispatch:
+    inputs:
+      run-id:
+        description: ID of the run of "Release files" that built the approved files
+        required: true
+      sums-hash:
+        description: Approved SHA-256 of its file SHA256SUMS
+        required: true
+
+permissions: {}
+
+concurrency: publish
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - name: Require the run of this tag and successful CI for its commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ inputs.run-id }}
+        run: |
+          expect() {
+            if [[ "$2" != "$3" ]]; then
+              echo "$1 is '$2' and not '$3'" >&2
+              exit 1
+            fi
+          }
+          runs="repos/$GITHUB_REPOSITORY/actions"
+          [[ "$GITHUB_REF" =~ ^refs/tags/v[0-9]+\.[0-9]+\.[0-9]+$ ]] || expect 'the ref' "$GITHUB_REF" 'a version tag'
+          [[ "$RUN_ID" =~ ^[0-9]+$ ]] || expect 'the ID' "$RUN_ID" 'a number'
+          expect 'the commit of the tag' "$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_REF_NAME" --jq .sha)" "$GITHUB_SHA"
+          expect 'the run' \
+            "$(gh api "$runs/runs/$RUN_ID" --jq '"\(.path | split("@")[0]) \(.event) \(.head_branch) \(.head_sha) \(.conclusion)"')" \
+            ".github/workflows/release.yml push $GITHUB_REF_NAME $GITHUB_SHA success"
+          expect 'CI on main' \
+            "$(gh api --method GET "$runs/workflows/ci.yml/runs" -f head_sha="$GITHUB_SHA" -f branch=main -f event=push -F per_page=1 --jq '.workflow_runs[0].conclusion // ""')" \
+            success
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: wrpl-python-${{ github.ref_name }}
+          path: dist
+          run-id: ${{ inputs.run-id }}
+          github-token: ${{ github.token }}
+      - name: Require the approved checksums and no other file
+        working-directory: dist
+        env:
+          LC_ALL: C
+          SUMS_HASH: ${{ inputs.sums-hash }}
+        run: |
+          echo "$SUMS_HASH  SHA256SUMS" | sha256sum --check --strict
+          sha256sum --check --strict SHA256SUMS
+          diff <(ls) <({ cut -c67- SHA256SUMS; echo SHA256SUMS; } | sort)
+          rm SHA256SUMS
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: approved
+          path: dist/
+          if-no-files-found: error
+
+  publish:
+    needs: verify
+    runs-on: ubuntu-latest
+    environment:
+      name: pypi
+      url: https://pypi.org/project/wrpl/
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: approved
+          path: dist
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+        with:
+          print-hash: true
