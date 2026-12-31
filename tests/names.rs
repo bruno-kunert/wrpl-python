@@ -82,7 +82,10 @@ fn gaps() {
             CurrentNotConfirmed),
     );
     check("", all!(OutcomeGap: NotRecorded Conflict));
-    check("", all!(MissionGap: NotObserved Ended MissingPart Replaced));
+    check(
+        "",
+        all!(MissionGap: NotObserved Ended MissingPart Replaced Untimed),
+    );
 }
 
 #[test]

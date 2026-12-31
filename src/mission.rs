@@ -5,7 +5,6 @@ use std::sync::Arc;
 use pyo3::exceptions::PyKeyError;
 use pyo3::prelude::*;
 use wr::mission::{AirfieldPlace, Change, MissionEvent as E, MissionGap, ObjectiveKind, Team};
-use wr::players::{HistoryGap, Players};
 use wrpl_reconstruct as wr;
 
 use crate::errors;
@@ -396,48 +395,13 @@ impl ObjectiveState {
     }
 }
 
-/// Looks up a state of the mission, but refuses a time that the clock does not order. The
-/// library takes the last packet with a clock up to it.
+/// Looks up a state of the mission.
 fn state<T>(
     inner: &Inner,
     when: &Bound<'_, PyAny>,
     lookup: impl FnOnce(&wr::mission::Mission, wr::Moment) -> Result<T, MissionGap>,
 ) -> PyResult<T> {
-    let (mission, at) = (inner.mission(), moment(when)?);
-    let untimed = || errors::unavailable(HistoryGap::Untimed);
-    if clock_goes_back(inner.need_players()?, at) {
-        return Err(untimed());
-    }
-    let state = lookup(mission, at);
-    let can_change = matches!(state, Ok(_) | Err(MissionGap::NotObserved));
-    if can_change && is_next_untimed(mission, at) {
-        return Err(untimed());
-    }
-    state.map_err(errors::unavailable)
-}
-
-/// Whether a time is before some packets and also after them. Only lookups of players and
-/// vehicles tell it, so this asks for a slot that nobody has.
-fn clock_goes_back(players: &Players<'_>, at: wr::Moment) -> bool {
-    let wr::Moment::Time(_) = at else {
-        return false;
-    };
-    let mut slots = (0..=u16::MAX).rev().map(wr::PlayerSlot);
-    let nobody = slots.find(|&slot| players.of_slot(slot).is_empty());
-    nobody.is_none_or(|slot| matches!(players.at(slot, at), Err(HistoryGap::Untimed)))
-}
-
-/// Whether the first event after a time, or the end of the list, has no clock. It can be from
-/// before the time.
-fn is_next_untimed(mission: &wr::mission::Mission, at: wr::Moment) -> bool {
-    let wr::Moment::Time(time) = at else {
-        return false;
-    };
-    let events = &mission.events;
-    let is_past = |e: &wr::Observation<E>| e.time_ms().is_some_and(|ms| ms <= time);
-    let next = events.iter().rposition(is_past).map_or(0, |last| last + 1);
-    let next = events.get(next).map(|e| e.at).or(mission.ended);
-    next.is_some_and(|at| wr::replay_time(at).is_none())
+    lookup(inner.mission(), moment(when)?).map_err(errors::unavailable)
 }
 
 /// A zone, an airfield or an entry of the game's list of objectives.

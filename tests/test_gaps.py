@@ -90,8 +90,13 @@ def test_a_clock_that_goes_back() -> None:
     assert [(o.value, o.time_ms) for o in kills] == [(0, 1000), (1, 3000), (2, 2000)]
     assert reason(player.statistic_at, "kills", 2_500) == "untimed"
     assert reason(player.bot_flag_at, 2_500) == "untimed"
-    assert reason(report.world_at, 2_500) == "clock_regression"
-    assert reason(report.resolve, 2_500) == "clock_regression"
+    for time_ms in (2_000, 2_500, 2_999):
+        assert reason(report.world_at, time_ms) == "clock_regression"
+        assert reason(report.resolve, time_ms) == "clock_regression"
+    # Around these times there is a state again.
+    assert (report.regressed_times, report.highest_ms) == ([range(2_000, 3_000)], report.end_ms)
+    for time_ms, kill in ((1_999, 0), (3_000, 2)):
+        assert player.statistic_at("kills", report.resolve(time_ms)).value == kill
     # A packet names one state.
     assert [player.statistic_at("kills", o.at).value for o in kills] == [0, 1, 2]
     assert report.world_at(kills[1].at).time_ms == 3_000

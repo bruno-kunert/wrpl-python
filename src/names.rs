@@ -158,6 +158,8 @@ impl Name for MissionGap {
             Self::Ended => "ended",
             Self::MissingPart => "missing_part",
             Self::Replaced => "replaced",
+            Self::Untimed => "untimed",
+            _ => OTHER,
         }
     }
 }

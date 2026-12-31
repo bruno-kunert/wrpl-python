@@ -10,17 +10,17 @@ Gaps, states and kinds are strings. Each is mapped by hand to a variant of the R
 |---|---|---|
 | `not_observed` | Nothing was recorded up to the moment | Players, views, turrets, states, mission |
 | `missing_part` | The moment is in a missing part, or nothing was recorded since a missing part or a seek entry. For players, views, turrets and the mission also a time before the seek entry. For states only a missing part | All |
-| `untimed` | The packet clock does not tell, because it goes back or a packet has none. A lookup by packet has no such gap | Players, views, turrets, states, mission |
+| `untimed` | The packet clock does not tell, because it [goes back over the time](design.md#lookups-by-time) or a packet has none. A lookup by packet has no such gap | Players, views, turrets, states, mission |
 | `replaced` | Another account took the slot, or another definition the index of the objective | `bot_flag_at`, `Objective.state_at` |
 | `timeline_ended` | A limit ended the timeline before the moment, or left out the record of the player | Players |
 | `no_vehicle` | The player has no established vehicle | `Player.view_at` |
 | `removed` | The vehicle was removed | Views, turrets, states |
 | `ended` | A limit ended the list, or for `Player.view_at` the timeline, before the moment | Views, turrets, states, mission |
-| `after_end` | The time is after the last packet clock that was read | States |
-| `beyond_observed_time` | The recording never reached the time. States have `after_end` for it. The others do not check this and give the last value, so compare with `Report.end_ms` | World |
+| `after_end` | The time is after `Report.highest_ms` | States |
+| `beyond_observed_time` | The recording never reached the time. States have `after_end` for it. The others do not check this and give the last value, so compare with `Report.highest_ms` | World |
 | `no_replay_time` | No packet has a clock. From `resolve` also a time before the first packet, where `world_at` gives an empty world and `Vehicle.state_at` gives `None` | World |
-| `incomplete_tail` | The recording ended early, and the time is not before its end | World |
-| `clock_regression` | The clock goes back somewhere in the recording, so no time is accepted. Use a packet | World |
+| `incomplete_tail` | The recording ended early, and the time is its highest clock | World |
+| `clock_regression` | The time is in one of `Report.regressed_times`. Use a packet | World |
 | `before_entry` | The time is before the seek entry | World |
 | `not_retained` | A limit ended the history of the world before | World |
 

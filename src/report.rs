@@ -1,10 +1,12 @@
 //! One reconstruction and what holds it.
 
 use std::collections::BTreeMap;
+use std::ops::Range;
 use std::sync::Arc;
 
 use pyo3::exceptions::{PyKeyError, PyValueError};
 use pyo3::prelude::*;
+use pyo3::types::PyRange;
 use self_cell::self_cell;
 use wr::combat::{Combat, CombatKind};
 use wr::mission::Outcome as WrOutcome;
@@ -563,10 +565,31 @@ impl Report {
         self.inner.report().completion.total_packets
     }
 
-    /// The last packet clock.
+    /// The last packet clock. Lower than `highest_ms` if the recording ends after the clock
+    /// went back.
     #[getter]
     fn end_ms(&self) -> Option<u32> {
         self.inner.report().final_state.summary.through_ms
+    }
+
+    /// The highest packet clock. Lookups of the world and of vehicle states by a later time
+    /// raise `UnavailableError`, the others give the last value.
+    #[getter]
+    fn highest_ms(&self) -> Option<u32> {
+        self.inner.report().highest_ms()
+    }
+
+    /// The times over which the packet clock goes back, in order and apart. Usually empty. A
+    /// time in one of them names no state, while a packet always does. The `stop` of a range
+    /// is the first time after it that the clock does not go back over.
+    ///
+    /// Of more than 1,024 ranges, the last one covers all others and the times between them.
+    #[getter]
+    fn regressed_times<'py>(&self, py: Python<'py>) -> PyResult<Vec<Bound<'py, PyRange>>> {
+        let range =
+            |times: &Range<u32>| PyRange::new(py, times.start.try_into()?, times.end.try_into()?);
+        let times = self.inner.report().regressed_times();
+        times.iter().map(range).collect()
     }
 
     /// What was not decoded or not resolved, and how often. Most recordings have some.

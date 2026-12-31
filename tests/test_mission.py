@@ -148,9 +148,11 @@ def test_a_record_without_a_clock_leaves_a_time_open() -> None:
         (600, 4_000),
     ]
     assert reason(mission.team_at, 1, 500) == "not_observed"
-    # The tickets without a clock can be from these times, but not from the others.
+    # The tickets without a clock can be from these times, but not from the others. They say
+    # nothing about the zone.
     for time_ms in (3_000, 3_999):
-        assert reason(mission.team_at, 1, time_ms) == reason(zone.state_at, time_ms) == "untimed"
+        assert reason(mission.team_at, 1, time_ms) == "untimed"
+        assert zone.state_at(time_ms).owner == zone.state_at(1_000).owner
     for when, value in ((2_999, 900), (4_000, 600), (report.resolve(3_500), 700)):
         tickets = mission.team_at(1, when).tickets
         assert tickets is not None and tickets.value == value

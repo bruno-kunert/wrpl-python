@@ -201,7 +201,7 @@ dependencies = [
 
 [[package]]
 name = "wrpl-python"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "pyo3",
  "self_cell",
@@ -210,8 +210,8 @@ dependencies = [
 
 [[package]]
 name = "wrpl-reconstruct"
-version = "0.4.0"
-source = "git+https://github.com/bruno-kunert/wrpl-reconstruct.git?rev=07f8b63783c9926bdb9aa54c9c307e84c05cef3b#07f8b63783c9926bdb9aa54c9c307e84c05cef3b"
+version = "0.5.0"
+source = "git+https://github.com/bruno-kunert/wrpl-reconstruct.git?rev=9d72882ea83d8b6f4891a40c4aa4cf5841875f02#9d72882ea83d8b6f4891a40c4aa4cf5841875f02"
 dependencies = [
  "wrpl",
 ]
