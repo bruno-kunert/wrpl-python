@@ -5,7 +5,7 @@ Python bindings for reading War Thunder replays (WRPL): players, vehicles, world
 The package is a layer over two Rust libraries, which do all decoding and reconstruction:
 
 - [wrpl](https://github.com/bruno-kunert/wrpl) 0.2.3 parses the format.
-- [wrpl-reconstruct](https://github.com/bruno-kunert/wrpl-reconstruct) 0.4.0 follows entities, players and states over time.
+- [wrpl-reconstruct](https://github.com/bruno-kunert/wrpl-reconstruct) 0.5.0 follows entities, players and states over time.
 
 It reads client recordings and multipart server recordings of the formats `0x18C2D` and `0x18C37`. It offers the results of the reconstruction, not every message of the format.
 
@@ -22,7 +22,7 @@ There are wheels for CPython 3.11 and later on x86_64, for Windows and for Linux
 From the repository:
 
 ```
-pip install git+https://github.com/bruno-kunert/wrpl-python@v0.3.0
+pip install git+https://github.com/bruno-kunert/wrpl-python@v0.3.1
 ```
 
 macOS, ARM, musl, PyPy and free-threaded Python are not tested, and there are no wheels for them.
@@ -76,7 +76,9 @@ for player in report.players:
         print(player.id, view.value.aim, view.value.camera, view.age_ms(60_000), "ms old")
 ```
 
-Lookups take a time in ms, a `Packet` such as `event.at`, or a `Moment`. `resolve` takes only a time. If the packet clock goes back, only a packet names one state.
+Lookups take a time in ms, a `Packet` such as `event.at`, or a `Moment`. `resolve` takes only a time.
+
+The packet clock can go back. A time in one of the ranges of `Report.regressed_times` names no state, so every lookup by it raises `UnavailableError`. A packet always names one. After `Report.highest_ms`, `resolve`, the world and vehicle states raise it too, while the other lookups [give the last value](https://github.com/bruno-kunert/wrpl-python/blob/main/docs/design.md#lookups-by-time).
 
 ### Movement and gameplay events
 
@@ -198,7 +200,7 @@ Limits of what the values mean:
 - Shots, launch messages and sensor targets, which wrpl-reconstruct has, are not offered yet.
 - The statistic `kills` counts aircraft only, `ground_kills` and `naval_kills` the others.
 
-The [documentation of wrpl-reconstruct](https://github.com/bruno-kunert/wrpl-reconstruct/tree/v0.4.0/docs) says what each value means and how it was checked.
+The [documentation of wrpl-reconstruct](https://github.com/bruno-kunert/wrpl-reconstruct/tree/v0.5.0/docs) says what each value means and how it was checked.
 
 ## Errors
 

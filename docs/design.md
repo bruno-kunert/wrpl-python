@@ -5,7 +5,7 @@
 | Layer | Does |
 |---|---|
 | [wrpl](https://github.com/bruno-kunert/wrpl) 0.2.3 | Decodes files and packets |
-| [wrpl-reconstruct](https://github.com/bruno-kunert/wrpl-reconstruct) 0.4.0 | Identities, states over time, lookups, gaps |
+| [wrpl-reconstruct](https://github.com/bruno-kunert/wrpl-reconstruct) 0.5.0 | Identities, states over time, lookups, gaps |
 | `src/` | Gives the results of the library as Python objects. Decides nothing about replays |
 | `python/wrpl/` | Exceptions, types and the exported names |
 
@@ -41,19 +41,25 @@ The history is `None` for a vehicle without any record, as in the library, which
 
 The recorded sets of rounds are called groups, because the recording names no ammunition.
 
-## Lookups if the clock is not in order
+## Lookups by time
 
-A packet always names one state. A time that lies between the lower and the higher clock of a step back names two, so no lookup answers it.
+A packet always names one state. A time does not always, and then no lookup puts another time in its place. The [library](https://github.com/bruno-kunert/wrpl-reconstruct/blob/v0.5.0/docs/reconstruction.md#times-over-which-the-clock-goes-back) decides this, and the package only gives its reasons.
 
-Lookups of players, views, turrets, vehicle states and the mission also refuse a time as `untimed` if the next record in their list has no clock. For the mission this is the next record of any team or objective, so it refuses more than necessary. Lookups of the world include such packets, and `resolve` tells it with `Moment.is_exact`. The library differs in how much else it refuses:
+| Lookup by time | In `Report.regressed_times` | After `Report.highest_ms` |
+|---|---|---|
+| World, `resolve`, `Vehicle.state_at` | `clock_regression` | `beyond_observed_time` |
+| Vehicle states, from `Vehicle.history` | `untimed` | `after_end` |
+| Players, views, turrets, mission | `untimed` | The last recorded value |
 
-| Lookup by time | Refused |
-|---|---|
-| Players, views, turrets, vehicle states | Only the ambiguous times, as `untimed` |
-| Mission | Nothing in the library, which takes the last packet with a clock up to the time. This package refuses the ambiguous times as `untimed` (`src/mission.rs`) |
-| World, `resolve` | Every time of the recording, as `clock_regression` |
+- If the clock goes from 3000 back to 2000 ms, the range is `range(2000, 3000)`. 1999 and 3000 ms name a state again.
+- `missing_part` and `before_entry` come first, also if the clock goes back over the time. A time on both sides of a missing part is `missing_part` too.
+- Other reasons, such as `removed` or `missing_part`, stay the same after the highest clock, instead of the last value.
+- If the recording ends early, the world and `resolve` also refuse the highest clock itself, as `incomplete_tail`.
+- `resolve` tells a time after the recording from one in it.
 
-To play such a recording, step through packets. `World.time_ms` is the clock to show, and [`replay_page.py`](../examples/replay_page.py) does this for all recordings. Do not sort packets by time.
+A packet without a clock can leave a time open too. Lookups of players, views, turrets and vehicle states are `untimed` while the next record in their list has no clock, which can be longer than necessary. The mission is `untimed` between the clocks around such a packet if it holds a value of the same team or objective, or of the match, or if a limit ended the list there. Lookups of the world include such packets, and `resolve` tells it with `Moment.is_exact`.
+
+To play a recording, resolve each time once and use that `Moment` for every lookup. In a range, keep the last one until a time resolves again. To see the packets of a range too, step through packets, as [`replay_page.py`](../examples/replay_page.py) does. `World.time_ms` is then the clock to show. Do not sort packets by time.
 
 ## Interpreter lock
 

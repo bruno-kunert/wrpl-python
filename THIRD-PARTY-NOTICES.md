@@ -36,4 +36,4 @@ under Apache-2.0.
 | [simd-adler32](https://github.com/mcountryman/simd-adler32) | 0.3.10 | MIT |
 | [twox-hash](https://github.com/shepmaster/twox-hash) | 2.1.5 | MIT |
 | [wrpl](https://github.com/bruno-kunert/wrpl) | 0.2.3 | MIT OR Apache-2.0 |
-| [wrpl-reconstruct](https://github.com/bruno-kunert/wrpl-reconstruct) | 0.4.0 | MIT OR Apache-2.0 |
+| [wrpl-reconstruct](https://github.com/bruno-kunert/wrpl-reconstruct) | 0.5.0 | MIT OR Apache-2.0 |
