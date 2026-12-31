@@ -145,6 +145,24 @@ def test_a_moment_of_a_wrong_type(demo: wrpl.Report) -> None:
     assert demo.world_at(wrpl.Moment(2**64 - 1)).time_ms == 240_000
 
 
+def read_history(history: wrpl.VehicleHistory, when: int) -> None:
+    for name in dir(history):
+        value = getattr(history, name)
+        if isinstance(value, wrpl.Records):
+            repr(value[:])
+        elif name.endswith("_at"):
+            with contextlib.suppress(wrpl.UnavailableError):
+                repr(value(when))
+    for weapon in history.weapons:
+        repr(weapon.loads[:])
+    for group in history.replenishment:
+        repr((group.countdown[:], group.ends[:]))
+    for repair in history.repairs:
+        repr((repair.countdown[:], repair.restored[:], repair.seconds_left_at_end))
+    for used in history.extinguishings:
+        repr(used.records[:])
+
+
 def read_everything(report: wrpl.Report) -> None:
     for sequence in (report.events, report.players, report.vehicles):
         repr(sequence[:])
@@ -152,6 +170,8 @@ def read_everything(report: wrpl.Report) -> None:
         repr((player.history[:], player.vehicles, player.bot_flags[:]))
     for vehicle in report.vehicles:
         repr((vehicle.track[:], vehicle.views[:], vehicle.turrets[:]))
+        if (history := vehicle.history) is not None:
+            read_history(history, (report.end_ms or 0) // 2)
     for projectile in report.projectiles:
         repr((projectile, projectile.launcher, projectile.samples[:], projectile.hits[:]))
     mission = report.mission
@@ -183,7 +203,9 @@ def test_damaged_payloads_are_counted() -> None:
             damaged[choose.randrange(len(damaged))] = choose.randrange(256)
         part = header + zlib.compress(damaged, 1)
         try:
-            report = wrpl.open(part).reconstruct(world=True, views=True, turrets=True)
+            report = wrpl.open(part).reconstruct(
+                world=True, views=True, turrets=True, vehicle_states=True
+            )
         except wrpl.WrplError:
             errors += 1
             continue
@@ -193,10 +215,31 @@ def test_damaged_payloads_are_counted() -> None:
     assert {"ecs_decode", "timeline_message_decode", "views_decode"} <= issues
 
 
+def test_damaged_states_are_counted() -> None:
+    packets = parts("states")[0].read_bytes()
+    # The recording has one such record of its own.
+    most = 1
+    choose = random.Random(3)
+    for _ in range(600):
+        damaged = bytearray(packets)
+        damaged[choose.randrange(1234, len(damaged))] = choose.randrange(256)
+        try:
+            report = wrpl.open(bytes(damaged)).reconstruct(
+                world=True, views=True, turrets=True, vehicle_states=True
+            )
+        except wrpl.WrplError:
+            continue
+        read_everything(report)
+        most = max(most, report.issues.get("vehicle_states_decode", 0))
+    assert most > 1
+
+
 def test_damaged_bytes_raise_only_known_errors() -> None:
     """A panic would be a `BaseException` and fail the test."""
     choose = random.Random(1)
-    sources = [parts(name)[0].read_bytes() for name in ("demo", "client", "seek", "combat")]
+    sources = [
+        parts(name)[0].read_bytes() for name in ("demo", "client", "seek", "combat", "states")
+    ]
     kinds = set()
     for _ in range(600):
         data = bytearray(choose.choice(sources))
@@ -204,7 +247,9 @@ def test_damaged_bytes_raise_only_known_errors() -> None:
             data[choose.randrange(len(data))] = choose.randrange(256)
         del data[choose.choice([len(data), choose.randrange(len(data))]) :]
         try:
-            report = wrpl.open(bytes(data)).reconstruct(world=True, views=True, turrets=True)
+            report = wrpl.open(bytes(data)).reconstruct(
+                world=True, views=True, turrets=True, vehicle_states=True
+            )
             read_everything(report)
         except (wrpl.WrplError, ValueError) as error:
             kinds.add(type(error).__name__)

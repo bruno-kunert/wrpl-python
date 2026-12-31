@@ -4,8 +4,8 @@
 
 | Layer | Does |
 |---|---|
-| [wrpl](https://github.com/bruno-kunert/wrpl) 0.2.2 | Decodes files and packets |
-| [wrpl-reconstruct](https://github.com/bruno-kunert/wrpl-reconstruct) 0.3.0 | Identities, states over time, lookups, gaps |
+| [wrpl](https://github.com/bruno-kunert/wrpl) 0.2.3 | Decodes files and packets |
+| [wrpl-reconstruct](https://github.com/bruno-kunert/wrpl-reconstruct) 0.4.0 | Identities, states over time, lookups, gaps |
 | `src/` | Gives the results of the library as Python objects. Decides nothing about replays |
 | `python/wrpl/` | Exceptions, types and the exported names |
 
@@ -17,7 +17,7 @@ The library's joins borrow the report, and the players borrow the joins. `self_c
 
 Nothing changes after a reconstruction. All classes are frozen and none refers to another Python object in a way that could form a cycle. This crate has no `unsafe` code of its own.
 
-Small values are copied instead: samples, views, turret states, identities, packets, and events of the mission and their details. They do not keep the report alive.
+Small values are copied instead: samples, views, turret states, spans with recorded states of vehicles, identities, packets, and events of the mission and their details. They do not keep the report alive.
 
 ## Directions
 
@@ -33,15 +33,23 @@ Five recorded directions are kept apart, because none can stand for another:
 
 Turret angles are relative to a mount that is recorded only for slot 0 of tanks. Only there `TurretAngles.direction` is given, as in `wrpl-export`.
 
+## Recorded states of vehicles
+
+`Vehicle.history` and what comes from it hold places in the lists of the library. `repairs`, `extinguishings` and `Replenishment.ends` are walks of the library over a list. Their results are kept as places too, so that an index costs the same everywhere.
+
+The history is `None` for a vehicle without any record, as in the library, which then has nothing that could tell a reason. In all other cases a lookup without a value raises the library's reason.
+
+The recorded sets of rounds are called groups, because the recording names no ammunition.
+
 ## Lookups if the clock is not in order
 
 A packet always names one state. A time that lies between the lower and the higher clock of a step back names two, so no lookup answers it.
 
-Lookups of players, views, turrets and the mission also refuse a time as `untimed` if the next record in their list has no clock. For the mission this is the next record of any team or objective, so it refuses more than necessary. Lookups of the world include such packets, and `resolve` tells it with `Moment.is_exact`. The library differs in how much else it refuses:
+Lookups of players, views, turrets, vehicle states and the mission also refuse a time as `untimed` if the next record in their list has no clock. For the mission this is the next record of any team or objective, so it refuses more than necessary. Lookups of the world include such packets, and `resolve` tells it with `Moment.is_exact`. The library differs in how much else it refuses:
 
 | Lookup by time | Refused |
 |---|---|
-| Players, views, turrets | Only the ambiguous times, as `untimed` |
+| Players, views, turrets, vehicle states | Only the ambiguous times, as `untimed` |
 | Mission | Nothing in the library, which takes the last packet with a clock up to the time. This package refuses the ambiguous times as `untimed` (`src/mission.rs`) |
 | World, `resolve` | Every time of the recording, as `clock_regression` |
 

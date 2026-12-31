@@ -13,6 +13,7 @@ use crate::turrets;
 use crate::values::{
     Observation, Packet, Quaternion, Vector, VehicleId, moment, record, repr, text,
 };
+use crate::vehicle_state::{States, VehicleHistory};
 
 /// One recorded motion sample.
 #[pyclass(frozen, eq, module = "wrpl")]
@@ -201,6 +202,18 @@ impl Vehicle {
         self.inner.need_turrets()?;
         let vehicle = self.inner.armed_vehicle(self.get().episode);
         Ok(Records::new(&self.inner, List::Turrets(vehicle)))
+    }
+
+    /// Recorded rounds, loading, repairs, crew, fires and more. `None` if nothing of them was
+    /// recorded for the vehicle, or nothing before a limit, see `Report.truncated`. Needs
+    /// `reconstruct(vehicle_states=True)`.
+    #[getter]
+    fn history(&self) -> PyResult<Option<VehicleHistory>> {
+        self.inner.need_vehicle_states()?;
+        let (inner, episode) = (self.inner.clone(), self.get().episode);
+        let vehicles = inner.vehicle_states();
+        let vehicle = vehicles.binary_search_by_key(&episode, |v| v.episode).ok();
+        Ok(vehicle.map(|vehicle| VehicleHistory(States { inner, vehicle })))
     }
 
     /// The events that name the vehicle. This searches all events, so keep the sequence.

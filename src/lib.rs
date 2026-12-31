@@ -19,6 +19,7 @@ mod records;
 mod report;
 mod turrets;
 mod values;
+mod vehicle_state;
 mod vehicles;
 
 #[pymodule]
@@ -52,6 +53,12 @@ mod _wrpl {
     use crate::turrets::{Turret, TurretAngles, TurretState};
     #[pymodule_export]
     use crate::values::{Moment, Observation, Packet, PlayerId, ProjectileId, VehicleId};
+    #[pymodule_export]
+    use crate::vehicle_state::{
+        BurningPart, Countdown, Crew, CrewMember, Extinguisher, Extinguishing, Fire, Load, Loading,
+        Repair, Replenishment, RestoredPart, Span, Stowage, StowagePlace, VehicleHistory,
+        WeaponHistory,
+    };
     #[pymodule_export]
     use crate::vehicles::{MotionSample, PlayerState, Vehicle, VehicleState, View, World};
 }

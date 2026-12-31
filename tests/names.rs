@@ -42,6 +42,7 @@ fn gaps() {
     use wr::mission::{MissionGap, OutcomeGap};
     use wr::players::{HistoryGap, VehicleGap};
     use wr::timeline::TargetGap;
+    use wr::vehicle_state::StateGap;
     use wr::{AssociationGap, CutoffStatus, EntityGap, weapons::ViewGap};
 
     check(
@@ -56,6 +57,10 @@ fn gaps() {
     check(
         "",
         all!(ViewGap: NotRequested NotObserved NoVehicle Removed Ended MissingPart Untimed),
+    );
+    check(
+        "",
+        all!(StateGap: NotObserved Removed Ended MissingPart AfterEnd Untimed),
     );
     check(
         "",
@@ -138,6 +143,18 @@ fn projectiles() {
     for name in triggers {
         assert!(DOCUMENTED.contains(&format!("`{name}`")), "{name}");
     }
+}
+
+#[test]
+fn vehicle_states() {
+    use wr::vehicle_state::{CountdownEnd, ReplenishmentKind};
+
+    check(
+        "",
+        all!(ReplenishmentKind: Bullet SecondaryBullet Rocket SmokeGrenade Torpedo Bomb MachineGun
+            CoaxialGun Mortar),
+    );
+    check("", all!(CountdownEnd: RanOut Paused Stopped Changed));
 }
 
 #[test]

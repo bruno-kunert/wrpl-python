@@ -18,6 +18,7 @@ use crate::projectiles::{Projectile, ProjectileSample};
 use crate::report::Inner;
 use crate::turrets::TurretState;
 use crate::values::Observation;
+use crate::vehicle_state::{StateList, States};
 use crate::vehicles::{MotionSample, Vehicle, View};
 
 /// A list of the report by its place. Those with an `Option` can have nothing recorded.
@@ -38,6 +39,8 @@ pub enum List {
     Objectives,
     MissionEvents(Vec<usize>),
     Tickets(Vec<usize>),
+    /// Of a vehicle by its place in `Inner::vehicle_states`.
+    States(usize, StateList),
 }
 
 /// A read-only sequence. Each item is made when it is read, so a slice or a loop costs
@@ -67,6 +70,7 @@ impl Records {
             List::Projectiles | List::ProjectileSamples(_) => &["projectiles"],
             List::ProjectileHits(_) => &["timeline", "event_details", "projectiles"],
             List::Objectives | List::MissionEvents(_) | List::Tickets(_) => &["mission"],
+            List::States(..) => &["vehicle_states"],
         };
         Self {
             is_truncated: sources.iter().any(|name| inner.truncated.contains(name)),
@@ -94,6 +98,7 @@ impl Records {
             List::Projectiles => inner.projectiles().len(),
             &List::ProjectileSamples(i) => inner.projectiles()[i].samples.len(),
             List::Objectives => inner.mission().objectives.len(),
+            List::States(vehicle, list) => list.len(&inner.vehicle_states()[*vehicle]),
         }
     }
 
@@ -160,6 +165,7 @@ impl Records {
                 };
                 object(py, Observation::new(py, event.map(|_| tickets))?)
             }
+            &List::States(vehicle, ref list) => list.item(py, States { inner, vehicle }, i),
         }
     }
 }
