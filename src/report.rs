@@ -11,6 +11,7 @@ use wr::mission::Outcome as WrOutcome;
 use wr::players::{Player as WrPlayer, Players};
 use wr::stats::FinalResults;
 use wr::timeline::{GameplayEvent, Timeline, TimelineIssue};
+use wr::vehicle_state::VehicleHistory;
 use wr::weapons::{VehicleWeapons, View};
 use wr::wrpl::recording::{PartSource, Recording};
 use wrpl_reconstruct as wr;
@@ -61,6 +62,9 @@ pub struct Limits {
     /// Of missiles and other projectiles, which also tell who launched what hit.
     pub projectile_samples: usize,
     pub mission_events: usize,
+    /// Values of the vehicle states of all vehicles together. Records that repeat a value do not
+    /// count.
+    pub vehicle_states: usize,
     /// Live entities, and numbers of entities ever used. More raise `LimitError`. It also
     /// cuts `Report.vehicles`.
     pub entities: usize,
@@ -76,6 +80,7 @@ impl Default for Limits {
             views: 40_000_000,
             projectile_samples: 4_000_000,
             mission_events: 200_000,
+            vehicle_states: 1_000_000,
             entities: 65_536,
         }
     }
@@ -85,7 +90,8 @@ impl Default for Limits {
 impl Limits {
     #[new]
     #[pyo3(signature = (*, retained_bytes = None, timeline_events = None, motion_samples = None,
-        world_changes = None, views = None, projectile_samples = None, mission_events = None, entities = None))]
+        world_changes = None, views = None, projectile_samples = None, mission_events = None,
+        vehicle_states = None, entities = None))]
     #[expect(clippy::too_many_arguments, reason = "keyword arguments")]
     fn new(
         retained_bytes: Option<usize>,
@@ -95,6 +101,7 @@ impl Limits {
         views: Option<usize>,
         projectile_samples: Option<usize>,
         mission_events: Option<usize>,
+        vehicle_states: Option<usize>,
         entities: Option<usize>,
     ) -> PyResult<Self> {
         // The library takes 0 as not requested.
@@ -111,6 +118,7 @@ impl Limits {
             views: above_0(views, all.views)?,
             projectile_samples: above_0(projectile_samples, all.projectile_samples)?,
             mission_events: above_0(mission_events, all.mission_events)?,
+            vehicle_states: above_0(vehicle_states, all.vehicle_states)?,
             entities: above_0(entities, all.entities)?,
         })
     }
@@ -124,6 +132,7 @@ impl Limits {
             "views",
             "projectile_samples",
             "mission_events",
+            "vehicle_states",
             "entities",
         ];
         repr(slf, &fields)
@@ -136,6 +145,7 @@ pub struct Request {
     pub world: bool,
     pub views: bool,
     pub turrets: bool,
+    pub vehicle_states: bool,
     pub names: bool,
     pub chat: bool,
     pub seek_part: Option<u16>,
@@ -162,6 +172,7 @@ impl Request {
             // A hit also belongs to the player whose vehicle launched the projectile.
             max_projectile_samples: keep(self.timeline, limits.projectile_samples),
             max_mission_events: keep(self.timeline, limits.mission_events),
+            max_vehicle_states: keep(self.vehicle_states, limits.vehicle_states),
             max_retained_bytes: limits.retained_bytes,
             ..wr::Options::default()
         }
@@ -199,6 +210,7 @@ fn truncated(
     let projectiles = report.projectiles.as_ref().map_or(0, |p| p.omitted);
     let mission = report.mission.as_ref().map_or(0, |m| m.omitted);
     let weapons = report.weapons.as_ref().map_or(0, |w| w.omitted);
+    let states = report.vehicle_states.as_ref().map_or(0, |s| s.omitted);
     let motion = request.world && report.coverage.omitted_track_points > 0;
     let lists = [
         ("timeline", timeline > 0),
@@ -210,6 +222,7 @@ fn truncated(
         ("world", request.world && is_world_truncated(report)),
         ("views", request.views && weapons > 0),
         ("turrets", request.turrets && weapons > 0),
+        ("vehicle_states", states > 0),
         ("vehicles", report.coverage.omitted_vehicles > 0),
         ("results", results.is_some_and(|r| r.omitted_rows > 0)),
     ];
@@ -331,6 +344,19 @@ impl Inner {
             true => Ok(()),
             false => Err(errors::not_requested("turrets=True")),
         }
+    }
+
+    pub fn need_vehicle_states(&self) -> PyResult<()> {
+        match self.report().vehicle_states {
+            Some(_) => Ok(()),
+            None => Err(errors::not_requested("vehicle_states=True")),
+        }
+    }
+
+    /// Vehicles with recorded states. Empty if not requested, where `Vehicle.history` raises.
+    pub fn vehicle_states(&self) -> &[VehicleHistory] {
+        let states = self.report().vehicle_states.as_ref();
+        states.map_or(&[], |states| &states.vehicles)
     }
 
     /// Vehicles with views or turret angles.
@@ -566,6 +592,12 @@ impl Report {
                 add(format!("views_{}", issue.name()), count);
             }
         }
+        if let Some(states) = &report.vehicle_states {
+            add("vehicle_states_decode".into(), states.decode_errors);
+            for (issue, &count) in &states.unresolved {
+                add(format!("vehicle_states_{}", issue.name()), count);
+            }
+        }
         if let Some(projectiles) = &report.projectiles {
             add("projectiles_decode".into(), projectiles.decode_errors);
             let unattached = projectiles.unattached.len() as u64;
@@ -581,8 +613,8 @@ impl Report {
     /// What a limit cut. `"timeline"` is events, `"event_details"` parts, repeats or
     /// messages among them, `"player_records"` the records of replaced accounts,
     /// `"projectiles"` also the links from hits to launchers. The others are `"mission"`,
-    /// `"motion"`, `"world"`, `"views"`, `"turrets"`, `"vehicles"` and `"results"`. Empty if
-    /// nothing was left out.
+    /// `"motion"`, `"world"`, `"views"`, `"turrets"`, `"vehicle_states"`, `"vehicles"` and
+    /// `"results"`. Empty if nothing was left out.
     #[getter]
     fn truncated(&self) -> Vec<&'static str> {
         self.inner.truncated.clone()

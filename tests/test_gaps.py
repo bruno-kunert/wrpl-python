@@ -116,6 +116,7 @@ def test_a_clock_that_goes_back() -> None:
         (lambda r: r.vehicles[0].view_at(0), "views=True"),
         (lambda r: r.vehicles[0].turrets, "turrets=True"),
         (lambda r: r.vehicles[0].turrets_at(0), "turrets=True"),
+        (lambda r: r.vehicles[0].history, "vehicle_states=True"),
     ],
 )
 def test_what_was_not_requested_is_no_empty_value(

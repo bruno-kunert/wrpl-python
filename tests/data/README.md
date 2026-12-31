@@ -1,7 +1,7 @@
 # Synthetic recordings
 
 Players, vehicles and events are invented. The files were made with the builders of
-`tests/support` in wrpl-reconstruct 0.3.0.
+`tests/support` in wrpl-reconstruct 0.3.0, those of `states*` with 0.4.0.
 
 | Directory | Content |
 |---|---|
@@ -12,5 +12,8 @@ Players, vehicles and events are invented. The files were made with the builders
 | `regression` | The packet clock goes back from 3000 to 2000 ms |
 | `combat` | Parts 0 and 3 of a server recording. Before the gap a tank with turrets, two missiles with one entity number, six objectives and a capture. After it a ship |
 | `clock` | Tickets, a zone and turrets while the packet clock goes back from 3000 to 2000 ms |
+| `states` | Recorded states of vehicles: a tank that shoots, burns, loses crew, repairs and is removed, a second one with the same entity number, an aircraft, and a truck without any state |
+| `states_parts` | Parts 0, 1, 3 and 7 of a server recording and the seek snapshot 2, with states before and after the missing part 5 |
+| `states_clock` | Rounds and a repair while the packet clock goes back from 3000 to 2000 ms |
 | `untimed` | A second part that begins with packets without a clock: a view, tickets and a kill credited to the slot 65535 |
 | `client` | A client recording with final results, packets without a clock, a second account in slot 6 and a name that is not UTF-8 |

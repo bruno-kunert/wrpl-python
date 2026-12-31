@@ -1,11 +1,11 @@
 # wrpl for Python
 
-Python bindings for reading War Thunder replays (WRPL): players, vehicles, world states, movement, gameplay events, statistics, missions, projectiles, turret angles, and recorded camera and aim.
+Python bindings for reading War Thunder replays (WRPL): players, vehicles, world states, movement, gameplay events, statistics, missions, projectiles, turret angles, recorded camera and aim, and recorded rounds, crew, repairs and fires.
 
 The package is a layer over two Rust libraries, which do all decoding and reconstruction:
 
-- [wrpl](https://github.com/bruno-kunert/wrpl) 0.2.2 parses the format.
-- [wrpl-reconstruct](https://github.com/bruno-kunert/wrpl-reconstruct) 0.3.0 follows entities, players and states over time.
+- [wrpl](https://github.com/bruno-kunert/wrpl) 0.2.3 parses the format.
+- [wrpl-reconstruct](https://github.com/bruno-kunert/wrpl-reconstruct) 0.4.0 follows entities, players and states over time.
 
 It reads client recordings and multipart server recordings of the formats `0x18C2D` and `0x18C37`. It offers the results of the reconstruction, not every message of the format.
 
@@ -22,7 +22,7 @@ There are wheels for CPython 3.11 and later on x86_64, for Windows and for Linux
 From the repository:
 
 ```
-pip install git+https://github.com/bruno-kunert/wrpl-python@v0.2.0
+pip install git+https://github.com/bruno-kunert/wrpl-python@v0.3.0
 ```
 
 macOS, ARM, musl, PyPy and free-threaded Python are not tested, and there are no wheels for them.
@@ -52,6 +52,7 @@ A synthetic recording to try it is in [tests/data/demo](https://github.com/bruno
 | `world=True` | `Vehicle.track`, `Vehicle.state_at`, `world_at`, `resolve` |
 | `views=True` | Camera and aim: `Vehicle.views`, `view_at`. Only server recordings have any |
 | `turrets=True` | Turret angles of ground vehicles and ships: `Vehicle.turrets`, `turrets_at`. They cost [memory and time](https://github.com/bruno-kunert/wrpl-python#memory-and-speed), above all for ships |
+| `vehicle_states=True` | Rounds, loading, repairs, replenishment, crew, healing, fires, extinguishers and stowages: `Vehicle.history` |
 | `names=True`, `chat=True` | Recorded player names and chat text, which are personal data |
 | `seek_part=N` | Starts at a server's seek snapshot. The report is partial |
 | `limits=wrpl.Limits(...)` | Other limits than the defaults |
@@ -127,6 +128,31 @@ for vehicle in recording.reconstruct(turrets=True).vehicles:
 
 `current` is where a turret points, in steps of 1.42°, and `commanded` where it is being driven to. Neither is the aim of the player, which is `View.aim`. Both are relative to the mount of the turret. `direction` gives them in world axes for slot 0 of tanks, whose mount is the hull. For other turrets it is `None`, because the recording does not tell the mount.
 
+### Rounds, crew, repairs and fires
+
+```python
+time_ms = 60_000
+for vehicle in recording.reconstruct(vehicle_states=True).vehicles:
+    history = vehicle.history
+    if history is None:
+        continue  # nothing was recorded for this vehicle
+    for weapon in history.weapons:
+        for load in weapon.loads:
+            print(vehicle.id, load.first.time_ms, load.value.rounds, load.value.by_group)
+    try:
+        crew = history.crew_at(time_ms)
+    except wrpl.UnavailableError as gap:
+        print(vehicle.id, "crew not known:", gap.reason)
+    else:
+        print(vehicle.id, crew.value.alive, "left,", crew.age_ms(time_ms), "ms old")
+    for repair in history.repairs:
+        print(vehicle.id, repair.countdown[0].first.time_ms, repair.is_completed)
+```
+
+A `Span` is a value with the first and the last packet that recorded it. The value of a lookup is the latest recorded one, not necessarily the present one, so look at its `age_ms`. The death of a vehicle clears nothing. `Vehicle.id` tells vehicles apart that used the same entity number. [What is not known](#what-is-not-known) has the limits of the meaning.
+
+In client recordings, rounds of tanks and ships are recorded for the recorder's vehicle only. Those of aircraft are without groups there, because the recorded ones are out of date. Loading is not recorded for aircraft, and crew, repairs, fires and the rest only for ground vehicles and ships.
+
 The [examples](https://github.com/bruno-kunert/wrpl-python/tree/main/examples) are complete programs. From a checkout:
 
 ```
@@ -135,6 +161,7 @@ python examples/world_at.py 60000 tests/data/demo/0000.wrpl tests/data/demo/0001
 python examples/track.py tests/data/demo/0000.wrpl tests/data/demo/0001.wrpl
 python examples/timeline.py 0 tests/data/demo/0000.wrpl tests/data/demo/0001.wrpl
 python examples/aim.py 60000 tests/data/demo/0000.wrpl tests/data/demo/0001.wrpl
+python examples/vehicle_status.py 8000 tests/data/states/0000.wrpl
 python examples/plot_tracks.py tracks.png tests/data/demo/0000.wrpl tests/data/demo/0001.wrpl
 python examples/replay_page.py replay.html tests/data/combat/0000.wrpl tests/data/combat/0003.wrpl
 ```
@@ -148,7 +175,7 @@ A recording does not tell everything, and a report does not hold what was not as
 - A field that was not recorded is `None`. Where there can be several reasons, a field such as `gap` or `current_gap` beside it has the one that applies.
 - A lookup at a moment raises `UnavailableError` with a `reason`. The [names](https://github.com/bruno-kunert/wrpl-python/blob/main/docs/names.md) of all gaps and states are listed.
 - What needs another argument of `reconstruct` raises `NotRequestedError`. Inside events and result rows it is `None` instead.
-- An `Observation` holds a value with its packet. It has no truth value, because an observed `False` would count as true. Use `.value`.
+- An `Observation` holds a value with its packet, and a `Span` one with its first and last packet. They have no truth value, because a recorded `False` would count as true. Use `.value`.
 - `Player.vehicle_at` and `Vehicle.state_at` give `None` if no vehicle is established or known to be there. After a missing part or a seek entry there can still be one, and the library does not tell the two cases apart.
 - `Report.truncated` names what a limit cut. The sequences also have `is_truncated`.
 - `Report.issues` counts what did not decode or resolve.
@@ -163,10 +190,15 @@ Limits of what the values mean:
 - Why tickets changed, whether a zone is contested and who was in it without a credit are not recorded.
 - Rounds of guns, unguided rockets, bombs and torpedoes have no trajectory. The target of a missile is an estimated place, never a vehicle.
 - No message links a kill to a hit or a projectile.
+- Rounds: the recording names neither weapons nor ammunition and has no capacity. Not every loss of a round is a shot. `ready_seconds` of `None` or in the past does not say that the weapon is ready.
+- Crew: the roles of the positions are not recorded. `CrewMember.regenerating_flag` is a recorded flag that is often out of date. `VehicleHistory.regenerating` is the state.
+- Repairs, fires, extinguishing: who or what caused, requested or stopped them is not recorded. A fire can end by itself.
+- Countdowns: `is_completed` and `Replenishment.ends` say how they ended, or `None` if the records do not tell.
+- Stowages: which places are a ready rack, where they are and how much they hold is not recorded. That a timer belongs to a transfer between two places is likely, but not proven.
 - Shots, launch messages and sensor targets, which wrpl-reconstruct has, are not offered yet.
 - The statistic `kills` counts aircraft only, `ground_kills` and `naval_kills` the others.
 
-The [documentation of wrpl-reconstruct](https://github.com/bruno-kunert/wrpl-reconstruct/tree/v0.3.0/docs) says what each value means and how it was checked.
+The [documentation of wrpl-reconstruct](https://github.com/bruno-kunert/wrpl-reconstruct/tree/v0.4.0/docs) says what each value means and how it was checked.
 
 ## Errors
 
@@ -187,7 +219,7 @@ Player names and chat need a request. Account IDs, the session ID, the wall cloc
 
 ## Memory and speed
 
-A report stays in Rust. `players`, `events`, `history`, `track`, `views`, `turrets`, `projectiles`, `samples`, and `objectives`, `events` and `tickets` of a mission are sequences that make an object when it is read, so loops and slices cost only what they use. Each object keeps the whole report alive, except the values: samples, observations, mission events, identities and event details.
+A report stays in Rust. `players`, `events`, `history`, `track`, `views`, `turrets`, `projectiles`, `samples`, and `objectives`, `events` and `tickets` of a mission and the lists of `Vehicle.history` are sequences that make an object when it is read, so loops and slices cost only what they use. Each object keeps the whole report alive, except the values: samples, observations, spans, mission events, identities and event details.
 
 The limits hold for the lists in Rust, 1 GiB together by default. They are no limit on the process, and Python objects that you keep come on top, about 170 bytes for a `MotionSample` in a list.
 
@@ -202,6 +234,17 @@ Best of 5 runs with `world=True, views=True` on the largest of 127 recordings th
 | Time and kind of 27,928 events | 7.8 ms | 0.4 ms |
 
 `turrets=True` is off by default because of its cost. In one run each, the same recording then took 5.8 s and 473 MiB, because its ships have 24 million recorded turret slots. A tank battle took 0.9 s and 119 MiB instead of 0.7 s and 73 MiB. Views and turret slots share `Limits.views`.
+
+`vehicle_states=True` costs mostly time, and most for ships. Medians of 7 runs with the default options, on the same machine. The library alone needs the same additional time:
+
+| Recording | Without | With vehicle states | Values |
+|---|---|---|---|
+| Client, ground, 3 MB | 0.11 s, 25 MiB | 0.12 s, 25 MiB | 3,425 |
+| Server, ground, 13 MB | 0.53 s, 27 MiB | 0.63 s, 28 MiB | 6,289 |
+| Server, air, 6 MB | 0.12 s, 28 MiB | 0.15 s, 28 MiB | 3,624 |
+| Server, naval, 59 MB | 3.3 s, 39 MiB | 5.3 s, 52 MiB | 45,908 |
+
+Reading all values of the naval recording once takes 19 ms, and a lookup takes about 1 µs.
 
 Other threads run during `open`, `reconstruct` and `world_at`, and reports can be shared between threads. A reconstruction cannot be interrupted with Ctrl+C before it ends.
 

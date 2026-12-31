@@ -38,6 +38,23 @@ def test_example(name: str, arguments: list[str], expected: str) -> None:
     assert expected in done.stdout
 
 
+def test_vehicle_status() -> None:
+    example = EXAMPLES / "vehicle_status.py"
+    command: list[str | Path] = [sys.executable, example, "8000", *parts("states")]
+    done = subprocess.run(command, capture_output=True, encoding="utf-8")
+    assert done.returncode == 0, done.stderr
+    for text in (
+        "demo/tank at 8000 ms",
+        "rounds 29 [19, 10]",
+        "group 0, then 1, loading: 1.5 s left",
+        "2 left, positions lost: 1",
+        "0.5 s left",
+        "burning parts: []",
+        "repair from 7500 to 8500 ms, completed: True",
+    ):
+        assert text in done.stdout
+
+
 @pytest.mark.parametrize("name", ["combat", "clock", "demo", "client", "seek"])
 def test_replay_page(tmp_path: Path, name: str) -> None:
     out = tmp_path / "replay.html"

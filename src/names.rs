@@ -9,6 +9,7 @@ use wr::players::{Basis, HistoryGap, VehicleGap};
 use wr::projectiles::{GuidanceKind, ProjectileClass, ProjectileEnd};
 use wr::stats::{ResultStatus, Stat};
 use wr::timeline::{ClientDamageRole, TargetGap, TimelineIssue};
+use wr::vehicle_state::{CountdownEnd, ReplenishmentKind, StateGap};
 use wr::weapons::ViewGap;
 use wr::wrpl::recording::{PartRole, StreamOutcome};
 use wr::wrpl::reflection::ObjectiveStatus;
@@ -64,6 +65,20 @@ impl Name for ViewGap {
             Self::Removed => "removed",
             Self::Ended => "ended",
             Self::MissingPart => "missing_part",
+            Self::Untimed => "untimed",
+            _ => OTHER,
+        }
+    }
+}
+
+impl Name for StateGap {
+    fn name(self) -> &'static str {
+        match self {
+            Self::NotObserved => "not_observed",
+            Self::Removed => "removed",
+            Self::Ended => "ended",
+            Self::MissingPart => "missing_part",
+            Self::AfterEnd => "after_end",
             Self::Untimed => "untimed",
             _ => OTHER,
         }
@@ -206,6 +221,34 @@ impl Name for ProjectileEnd {
             Self::Explosion => "explosion",
             Self::Removal => "removal",
             Self::Open => "open",
+        }
+    }
+}
+
+impl Name for ReplenishmentKind {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Bullet => "bullet",
+            Self::SecondaryBullet => "secondary_bullet",
+            Self::Rocket => "rocket",
+            Self::SmokeGrenade => "smoke_grenade",
+            Self::Torpedo => "torpedo",
+            Self::Bomb => "bomb",
+            Self::MachineGun => "machine_gun",
+            Self::CoaxialGun => "coaxial_gun",
+            Self::Mortar => "mortar",
+            _ => OTHER,
+        }
+    }
+}
+
+impl Name for CountdownEnd {
+    fn name(self) -> &'static str {
+        match self {
+            Self::RanOut => "ran_out",
+            Self::Paused => "paused",
+            Self::Stopped => "stopped",
+            Self::Changed => "changed",
         }
     }
 }
