@@ -18,13 +18,17 @@ use wr::weapons::{VehicleWeapons, View};
 use wr::wrpl::recording::{PartSource, Recording};
 use wrpl_reconstruct as wr;
 
+use crate::client_camera::{CameraSample, ClientCamera};
 use crate::errors;
 use crate::mission::Mission;
 use crate::names::Name;
 use crate::players::Player;
 use crate::projectiles::Projectile;
 use crate::records::{List, Records};
-use crate::values::{Moment, Packet, PlayerId, ProjectileId, VehicleId, moment, record, repr};
+use crate::telemetry::{AircraftTelemetry, TelemetrySample};
+use crate::values::{
+    Moment, Observation, Packet, PlayerId, ProjectileId, VehicleId, moment, record, repr,
+};
 use crate::vehicles::{Vehicle, World};
 
 type AssignedPlayers<'a> = Option<Players<'a>>;
@@ -67,6 +71,10 @@ pub struct Limits {
     /// Values of the vehicle states of all vehicles together. Records that repeat a value do not
     /// count.
     pub vehicle_states: usize,
+    /// Client camera poses, mode changes and local-player bindings together.
+    pub client_camera_samples: usize,
+    /// Client aircraft cockpit telemetry snapshots.
+    pub telemetry_samples: usize,
     /// Live entities, and numbers of entities ever used. More raise `LimitError`. It also
     /// cuts `Report.vehicles`.
     pub entities: usize,
@@ -83,6 +91,8 @@ impl Default for Limits {
             projectile_samples: 4_000_000,
             mission_events: 200_000,
             vehicle_states: 1_000_000,
+            client_camera_samples: 1_000_000,
+            telemetry_samples: 200_000,
             entities: 65_536,
         }
     }
@@ -93,7 +103,8 @@ impl Limits {
     #[new]
     #[pyo3(signature = (*, retained_bytes = None, timeline_events = None, motion_samples = None,
         world_changes = None, views = None, projectile_samples = None, mission_events = None,
-        vehicle_states = None, entities = None))]
+        vehicle_states = None, client_camera_samples = None, telemetry_samples = None,
+        entities = None))]
     #[expect(clippy::too_many_arguments, reason = "keyword arguments")]
     fn new(
         retained_bytes: Option<usize>,
@@ -104,6 +115,8 @@ impl Limits {
         projectile_samples: Option<usize>,
         mission_events: Option<usize>,
         vehicle_states: Option<usize>,
+        client_camera_samples: Option<usize>,
+        telemetry_samples: Option<usize>,
         entities: Option<usize>,
     ) -> PyResult<Self> {
         // The library takes 0 as not requested.
@@ -121,6 +134,8 @@ impl Limits {
             projectile_samples: above_0(projectile_samples, all.projectile_samples)?,
             mission_events: above_0(mission_events, all.mission_events)?,
             vehicle_states: above_0(vehicle_states, all.vehicle_states)?,
+            client_camera_samples: above_0(client_camera_samples, all.client_camera_samples)?,
+            telemetry_samples: above_0(telemetry_samples, all.telemetry_samples)?,
             entities: above_0(entities, all.entities)?,
         })
     }
@@ -135,6 +150,8 @@ impl Limits {
             "projectile_samples",
             "mission_events",
             "vehicle_states",
+            "client_camera_samples",
+            "telemetry_samples",
             "entities",
         ];
         repr(slf, &fields)
@@ -148,6 +165,8 @@ pub struct Request {
     pub views: bool,
     pub turrets: bool,
     pub vehicle_states: bool,
+    pub client_camera: bool,
+    pub telemetry: bool,
     pub names: bool,
     pub chat: bool,
     pub seek_part: Option<u16>,
@@ -175,6 +194,8 @@ impl Request {
             max_projectile_samples: keep(self.timeline, limits.projectile_samples),
             max_mission_events: keep(self.timeline, limits.mission_events),
             max_vehicle_states: keep(self.vehicle_states, limits.vehicle_states),
+            max_client_camera_samples: keep(self.client_camera, limits.client_camera_samples),
+            max_telemetry_samples: keep(self.telemetry, limits.telemetry_samples),
             max_retained_bytes: limits.retained_bytes,
             ..wr::Options::default()
         }
@@ -213,6 +234,8 @@ fn truncated(
     let mission = report.mission.as_ref().map_or(0, |m| m.omitted);
     let weapons = report.weapons.as_ref().map_or(0, |w| w.omitted);
     let states = report.vehicle_states.as_ref().map_or(0, |s| s.omitted);
+    let client_camera = report.client_camera.as_ref().map_or(0, |c| c.omitted);
+    let telemetry = report.telemetry.as_ref().map_or(0, |t| t.omitted);
     let motion = request.world && report.coverage.omitted_track_points > 0;
     let lists = [
         ("timeline", timeline > 0),
@@ -225,6 +248,8 @@ fn truncated(
         ("views", request.views && weapons > 0),
         ("turrets", request.turrets && weapons > 0),
         ("vehicle_states", states > 0),
+        ("client_camera", client_camera > 0),
+        ("telemetry", telemetry > 0),
         ("vehicles", report.coverage.omitted_vehicles > 0),
         ("results", results.is_some_and(|r| r.omitted_rows > 0)),
     ];
@@ -241,6 +266,8 @@ pub struct Inner {
     /// The entries of each player that are events of the timeline. The others are about
     /// projectiles.
     histories: Vec<Vec<usize>>,
+    /// Sorted projectile episodes for O(log N) `CameraReference::Attached` classification.
+    projectile_episodes: Vec<wr::Episode>,
     pub truncated: Vec<&'static str>,
     world: bool,
     views: bool,
@@ -283,11 +310,23 @@ impl Inner {
             events.map(|(i, _)| i).collect()
         });
         let histories = histories.collect();
+        let mut projectile_episodes = if request.client_camera {
+            assigned
+                .borrow_owner()
+                .borrow_owner()
+                .projectiles
+                .as_ref()
+                .map_or_else(Vec::new, |ps| ps.list.iter().map(|p| p.episode).collect())
+        } else {
+            Vec::new()
+        };
+        projectile_episodes.sort_unstable();
         Ok(Self {
             assigned,
             results,
             row_players,
             histories,
+            projectile_episodes,
             truncated,
             world: request.world,
             views: request.views,
@@ -355,6 +394,36 @@ impl Inner {
         }
     }
 
+    pub fn need_client_camera(&self) -> PyResult<&wr::client_camera::ClientCamera> {
+        self.report()
+            .client_camera
+            .as_ref()
+            .ok_or_else(|| errors::not_requested("client_camera=True"))
+    }
+
+    pub fn need_telemetry(&self) -> PyResult<&wr::telemetry::AircraftTelemetry> {
+        self.report()
+            .telemetry
+            .as_ref()
+            .ok_or_else(|| errors::not_requested("telemetry=True"))
+    }
+
+    /// Only for objects that `Report.client_camera` made.
+    pub fn client_camera(&self) -> &wr::client_camera::ClientCamera {
+        self.report()
+            .client_camera
+            .as_ref()
+            .expect("ClientCamera requires reconstruct(client_camera=True)")
+    }
+
+    /// Only for objects that `Report.telemetry` made.
+    pub fn telemetry(&self) -> &wr::telemetry::AircraftTelemetry {
+        self.report()
+            .telemetry
+            .as_ref()
+            .expect("AircraftTelemetry requires reconstruct(telemetry=True)")
+    }
+
     /// Vehicles with recorded states. Empty if not requested, where `Vehicle.history` raises.
     pub fn vehicle_states(&self) -> &[VehicleHistory] {
         let states = self.report().vehicle_states.as_ref();
@@ -385,6 +454,19 @@ impl Inner {
     pub fn projectiles(&self) -> &[wr::projectiles::Projectile] {
         let projectiles = self.report().projectiles.as_ref();
         projectiles.map_or(&[], |projectiles| &projectiles.list)
+    }
+
+    /// Whether `episode` is a recorded vehicle in this report.
+    pub fn is_vehicle(&self, episode: wr::Episode) -> bool {
+        self.report()
+            .vehicles
+            .binary_search_by_key(&episode, |v| v.episode)
+            .is_ok()
+    }
+
+    /// Whether `episode` is a recorded projectile in this report.
+    pub fn is_projectile(&self, episode: wr::Episode) -> bool {
+        self.projectile_episodes.binary_search(&episode).is_ok()
     }
 
     /// Only for objects that `Report.mission` made.
@@ -572,8 +654,9 @@ impl Report {
         self.inner.report().final_state.summary.through_ms
     }
 
-    /// The highest packet clock. Lookups of the world and of vehicle states by a later time
-    /// raise `UnavailableError`, the others give the last value.
+    /// The highest packet clock. Lookups of the world, vehicle states, client camera and
+    /// aircraft telemetry by a later time raise `UnavailableError`, the others give the
+    /// last value.
     #[getter]
     fn highest_ms(&self) -> Option<u32> {
         self.inner.report().highest_ms()
@@ -630,14 +713,21 @@ impl Report {
             add("mission_decode".into(), mission.decode_errors);
             add("mission_undefined_objective".into(), mission.unresolved);
         }
+        if let Some(camera) = &report.client_camera {
+            add("client_camera_decode".into(), camera.decode_errors);
+        }
+        if let Some(telemetry) = &report.telemetry {
+            add("telemetry_decode".into(), telemetry.decode_errors);
+        }
         all
     }
 
     /// What a limit cut. `"timeline"` is events, `"event_details"` parts, repeats or
     /// messages among them, `"player_records"` the records of replaced accounts,
     /// `"projectiles"` also the links from hits to launchers. The others are `"mission"`,
-    /// `"motion"`, `"world"`, `"views"`, `"turrets"`, `"vehicle_states"`, `"vehicles"` and
-    /// `"results"`. Empty if nothing was left out.
+    /// `"motion"`, `"world"`, `"views"`, `"turrets"`, `"vehicle_states"`,
+    /// `"client_camera"`, `"telemetry"`, `"vehicles"` and `"results"`. Empty if nothing
+    /// was left out.
     #[getter]
     fn truncated(&self) -> Vec<&'static str> {
         self.inner.truncated.clone()
@@ -725,6 +815,50 @@ impl Report {
         self.inner.need_timeline()?;
         let inner = self.inner.clone();
         Ok(Mission { inner })
+    }
+
+    /// Recorded client camera stream (`0x5803 / 0xD043`, `0xD044`, `0xD045`). Client
+    /// recordings only (distinct from server-only `View`). Needs
+    /// `reconstruct(client_camera=True)`.
+    #[getter]
+    fn client_camera(&self) -> PyResult<ClientCamera> {
+        self.inner.need_client_camera()?;
+        let inner = self.inner.clone();
+        Ok(ClientCamera { inner })
+    }
+
+    /// Latest recorded client camera pose at a moment. Distinct from `Vehicle.view_at`
+    /// and `Player.view_at` (server-only `0xF0CC`). Needs `reconstruct(client_camera=True)`.
+    fn client_camera_at(&self, py: Python<'_>, when: &Bound<'_, PyAny>) -> PyResult<Observation> {
+        let camera = self.inner.need_client_camera()?;
+        let obs = camera.at(moment(when)?).map_err(errors::unavailable)?;
+        Observation::new(py, obs.map(|s| CameraSample::from_inner(&self.inner, s)))
+    }
+
+    /// Recorded aircraft cockpit telemetry (`0x5803 / 0xD04A`) of the recording player's
+    /// active aircraft when it has a cockpit. Client recordings only. Needs
+    /// `reconstruct(telemetry=True)`.
+    #[getter]
+    fn telemetry(&self) -> PyResult<AircraftTelemetry> {
+        self.inner.need_telemetry()?;
+        let inner = self.inner.clone();
+        Ok(AircraftTelemetry { inner })
+    }
+
+    /// Latest recorded client aircraft cockpit telemetry snapshot at a moment. Client
+    /// recordings only, covering only the recording player's active aircraft (when it has
+    /// a cockpit). Needs `reconstruct(telemetry=True)`.
+    fn telemetry_at(&self, py: Python<'_>, when: &Bound<'_, PyAny>) -> PyResult<Observation> {
+        let telemetry = self.inner.need_telemetry()?;
+        let obs = telemetry.at(moment(when)?).map_err(errors::unavailable)?;
+        Observation::new(
+            py,
+            wr::Observation {
+                value: TelemetrySample::from(&obs.value),
+                at: obs.at,
+                provenance: obs.provenance,
+            },
+        )
     }
 
     /// The final results. `None` if no part read has any. Raises `RecordingError` if they

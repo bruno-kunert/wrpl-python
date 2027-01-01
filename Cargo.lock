@@ -191,8 +191,8 @@ checksum = "a2c754d6c33795a1c324727428e5a7dedb5b06195f9890bdbcba760d3e246563"
 
 [[package]]
 name = "wrpl"
-version = "0.2.3"
-source = "git+https://github.com/bruno-kunert/wrpl.git?rev=605cf4002f6e5ab6a1acbfe6bb0b61ce7cac2448#605cf4002f6e5ab6a1acbfe6bb0b61ce7cac2448"
+version = "0.3.0"
+source = "git+https://github.com/bruno-kunert/wrpl.git?rev=ede4502b75d5bdb17b12e13bc70ac9dace1f4dfa#ede4502b75d5bdb17b12e13bc70ac9dace1f4dfa"
 dependencies = [
  "flate2",
  "ruzstd",
@@ -201,7 +201,7 @@ dependencies = [
 
 [[package]]
 name = "wrpl-python"
-version = "0.3.1"
+version = "0.4.0"
 dependencies = [
  "pyo3",
  "self_cell",
@@ -210,8 +210,8 @@ dependencies = [
 
 [[package]]
 name = "wrpl-reconstruct"
-version = "0.5.0"
-source = "git+https://github.com/bruno-kunert/wrpl-reconstruct.git?rev=9d72882ea83d8b6f4891a40c4aa4cf5841875f02#9d72882ea83d8b6f4891a40c4aa4cf5841875f02"
+version = "0.6.0"
+source = "git+https://github.com/bruno-kunert/wrpl-reconstruct.git?rev=563a83f247a46e380edfc6e108d70870ebd4e1ae#563a83f247a46e380edfc6e108d70870ebd4e1ae"
 dependencies = [
  "wrpl",
 ]

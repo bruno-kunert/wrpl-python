@@ -191,7 +191,10 @@ def test_identities() -> None:
     assert [str(wrpl.PlayerId(3)), str(wrpl.PlayerId(3, 1))] == ["3", "3#1"]
     packet = wrpl.Packet(5, 1, 2, None)
     moment = wrpl.Moment(5, True)
-    for value in (packet, moment, wrpl.PlayerId(3, 1)):
+    episode = wrpl.EpisodeId(20 << 10, 1)
+    assert episode != FIGHTER and episode != wrpl.ProjectileId(20 << 10, 1)
+    assert str(episode) == "20:0@1"
+    for value in (packet, moment, wrpl.PlayerId(3, 1), episode):
         assert pickle.loads(pickle.dumps(value)) == copy.deepcopy(value) == value
         assert hash(copy.copy(value)) == hash(value)
     assert wrpl.Moment(5) != moment and wrpl.Limits() == wrpl.Limits(entities=65_536)

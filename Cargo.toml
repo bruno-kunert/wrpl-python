@@ -1,6 +1,6 @@
 [package]
 name = "wrpl-python"
-version = "0.3.1"
+version = "0.4.0"
 edition = "2024"
 rust-version = "1.89"
 description = "Python bindings for the WRPL replay parser and reconstruction library"
@@ -16,9 +16,9 @@ test = false
 doctest = false
 
 [dependencies]
-# Tag v0.5.0. Its re-export of the parser (tag v0.2.3, 605cf40) is the only one used, as
+# Tag v0.6.0. Its re-export of the parser (tag v0.3.0, ede4502) is the only one used, as
 # types of another `wrpl` dependency would not fit.
-wrpl-reconstruct = { version = "0.5.0", git = "https://github.com/bruno-kunert/wrpl-reconstruct.git", rev = "9d72882ea83d8b6f4891a40c4aa4cf5841875f02" }
+wrpl-reconstruct = { version = "0.6.0", git = "https://github.com/bruno-kunert/wrpl-reconstruct.git", rev = "563a83f247a46e380edfc6e108d70870ebd4e1ae" }
 pyo3 = { version = "0.30.1", features = ["abi3-py311"] }
 # Keeps a report together with the joins that borrow it.
 self_cell = "1.3"

@@ -11,11 +11,13 @@ use wr::mission::MissionEvent as MissionValue;
 use wr::stats::Stat;
 use wrpl_reconstruct as wr;
 
+use crate::client_camera::{CameraSample, LocalPlayerBinding};
 use crate::events::Event;
 use crate::mission::{MissionEvent, Objective};
 use crate::players::{Player, PlayerEvent};
 use crate::projectiles::{Projectile, ProjectileSample};
 use crate::report::Inner;
+use crate::telemetry::TelemetrySample;
 use crate::turrets::TurretState;
 use crate::values::Observation;
 use crate::vehicle_state::{StateList, States};
@@ -41,6 +43,11 @@ pub enum List {
     Tickets(Vec<usize>),
     /// Of a vehicle by its place in `Inner::vehicle_states`.
     States(usize, StateList),
+    ClientCameraSamples,
+    ClientCameraModes,
+    ClientCameraLocalPlayers,
+    TelemetrySamples,
+    TelemetryForVehicle(Vec<usize>),
 }
 
 /// A read-only sequence. Each item is made when it is read, so a slice or a loop costs
@@ -71,6 +78,10 @@ impl Records {
             List::ProjectileHits(_) => &["timeline", "event_details", "projectiles"],
             List::Objectives | List::MissionEvents(_) | List::Tickets(_) => &["mission"],
             List::States(..) => &["vehicle_states"],
+            List::ClientCameraSamples
+            | List::ClientCameraModes
+            | List::ClientCameraLocalPlayers => &["client_camera"],
+            List::TelemetrySamples | List::TelemetryForVehicle(_) => &["telemetry"],
         };
         Self {
             is_truncated: sources.iter().any(|name| inner.truncated.contains(name)),
@@ -88,7 +99,8 @@ impl Records {
             List::VehicleEvents(places)
             | List::ProjectileHits(places)
             | List::MissionEvents(places)
-            | List::Tickets(places) => places.len(),
+            | List::Tickets(places)
+            | List::TelemetryForVehicle(places) => places.len(),
             List::Track(track) => track.map_or(0, |i| inner.report().tracks[i].points.len()),
             List::Views(vehicle) => vehicle.map_or(0, |i| inner.views(i).len()),
             &List::History(player) => inner.history(player).len(),
@@ -99,6 +111,10 @@ impl Records {
             &List::ProjectileSamples(i) => inner.projectiles()[i].samples.len(),
             List::Objectives => inner.mission().objectives.len(),
             List::States(vehicle, list) => list.len(&inner.vehicle_states()[*vehicle]),
+            List::ClientCameraSamples => inner.client_camera().samples.len(),
+            List::ClientCameraModes => inner.client_camera().mode_changes.len(),
+            List::ClientCameraLocalPlayers => inner.client_camera().local_players.len(),
+            List::TelemetrySamples => inner.telemetry().samples.len(),
         }
     }
 
@@ -166,6 +182,52 @@ impl Records {
                 object(py, Observation::new(py, event.map(|_| tickets))?)
             }
             &List::States(vehicle, ref list) => list.item(py, States { inner, vehicle }, i),
+            List::ClientCameraSamples => {
+                let sample = inner.client_camera().samples[i];
+                object(
+                    py,
+                    Observation::new(py, sample.map(|s| CameraSample::from_inner(&inner, s)))?,
+                )
+            }
+            List::ClientCameraModes => {
+                let mode = inner.client_camera().mode_changes[i];
+                object(py, Observation::new(py, mode)?)
+            }
+            List::ClientCameraLocalPlayers => {
+                let binding = inner.client_camera().local_players[i];
+                object(
+                    py,
+                    Observation::new(py, binding.map(LocalPlayerBinding::from))?,
+                )
+            }
+            List::TelemetrySamples => {
+                let sample = &inner.telemetry().samples[i];
+                object(
+                    py,
+                    Observation::new(
+                        py,
+                        wr::Observation {
+                            value: TelemetrySample::from(&sample.value),
+                            at: sample.at,
+                            provenance: sample.provenance,
+                        },
+                    )?,
+                )
+            }
+            List::TelemetryForVehicle(places) => {
+                let sample = &inner.telemetry().samples[places[i]];
+                object(
+                    py,
+                    Observation::new(
+                        py,
+                        wr::Observation {
+                            value: TelemetrySample::from(&sample.value),
+                            at: sample.at,
+                            provenance: sample.provenance,
+                        },
+                    )?,
+                )
+            }
         }
     }
 }

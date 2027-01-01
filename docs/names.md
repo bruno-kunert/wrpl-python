@@ -8,16 +8,16 @@ Gaps, states and kinds are strings. Each is mapped by hand to a variant of the R
 
 | Reason | Meaning | Raised by |
 |---|---|---|
-| `not_observed` | Nothing was recorded up to the moment | Players, views, turrets, states, mission |
-| `missing_part` | The moment is in a missing part, or nothing was recorded since a missing part or a seek entry. For players, views, turrets and the mission also a time before the seek entry. For states only a missing part | All |
-| `untimed` | The packet clock does not tell, because it [goes back over the time](design.md#lookups-by-time) or a packet has none. A lookup by packet has no such gap | Players, views, turrets, states, mission |
+| `not_observed` | Nothing was recorded up to the moment | Players, views, turrets, states, client camera, telemetry, mission |
+| `missing_part` | The moment is in a missing part, or nothing was recorded since a missing part or a seek entry. For players, views, turrets, client camera, telemetry and the mission also a time before the seek entry. For states only a missing part | All |
+| `untimed` | The packet clock does not tell, because it [goes back over the time](design.md#lookups-by-time) or a packet has none. A lookup by packet has no such gap | Players, views, turrets, states, client camera, telemetry, mission |
 | `replaced` | Another account took the slot, or another definition the index of the objective | `bot_flag_at`, `Objective.state_at` |
 | `timeline_ended` | A limit ended the timeline before the moment, or left out the record of the player | Players |
 | `no_vehicle` | The player has no established vehicle | `Player.view_at` |
 | `removed` | The vehicle was removed | Views, turrets, states |
-| `ended` | A limit ended the list, or for `Player.view_at` the timeline, before the moment | Views, turrets, states, mission |
-| `after_end` | The time is after `Report.highest_ms` | States |
-| `beyond_observed_time` | The recording never reached the time. States have `after_end` for it. The others do not check this and give the last value, so compare with `Report.highest_ms` | World |
+| `ended` | A limit ended the list, or for `Player.view_at` the timeline, before the moment | Views, turrets, states, client camera, telemetry, mission |
+| `after_end` | The time is after `Report.highest_ms` (or no packet has a clock) | States, client camera, telemetry |
+| `beyond_observed_time` | The recording never reached the time. States, client camera and telemetry have `after_end` for it. The others do not check this and give the last value, so compare with `Report.highest_ms` | World |
 | `no_replay_time` | No packet has a clock. From `resolve` also a time before the first packet, where `world_at` gives an empty world and `Vehicle.state_at` gives `None` | World |
 | `incomplete_tail` | The recording ended early, and the time is its highest clock | World |
 | `clock_regression` | The time is in one of `Report.regressed_times`. Use a packet | World |
@@ -28,6 +28,8 @@ Gaps, states and kinds are strings. Each is mapped by hand to a variant of the R
 - Views: `Player.view_at` and `Vehicle.view_at`.
 - Turrets: `Vehicle.turrets_at`.
 - States: `WeaponHistory.load_at`, `Replenishment.countdown_at` and the lookups of `VehicleHistory`.
+- Client camera: `Report.client_camera_at`, `ClientCamera.at` and `ClientCamera.mode_at`.
+- Telemetry: `Report.telemetry_at` and `AircraftTelemetry.at`.
 - Mission: `Mission.match_at`, `Mission.team_at` and `Objective.state_at`.
 - World: `Report.world_at`, `Report.resolve` and `Vehicle.state_at`.
 
@@ -64,6 +66,11 @@ The library's other names `observed_prefix`, `includes_untimed_packets` and `not
 | `MotionSample.frame` | `absolute`, `datum_relative_height` |
 | `Replenishment.kind` | `bullet`, `secondary_bullet`, `rocket`, `smoke_grenade`, `torpedo`, `bomb`, `machine_gun`, `coaxial_gun`, `mortar`, by the name of the recorded variable |
 | `Replenishment.ends` | `ran_out`, `paused` (it went on with about the same time), `stopped` (it ended with time left), `changed` (it went on with another time) |
+| `CameraReference.kind` | `hero`, `hero_non_alive`, `attached`, `attached_unresolved`, `unavailable`, `other` |
+
+## Client cockpit telemetry channels
+
+`TelemetryChannel.kind`: `indicated_airspeed`, `rudder_pedal`, `elevator_stick`, `aileron_stick`, `vertical_speed`, `altimeter_mod_10k`, `altimeter_mod_1k`, `altimeter`, `radio_altimeter`, `horizon_roll`, `horizon_pitch`, `slip_indicator`, `turn_rate`, `compass_heading`, `host_clock_hour`, `host_clock_minute`, `host_clock_second`, `engine_rpm`, `engine_oil_temperature_c`, `engine_coolant_or_exhaust_temperature_c`, `fuel_mass_kg`, `engine_fuel_flow_kg_per_min`, `airbrake`, `landing_gear`, `flaps`, `wing_sweep`, `elevator_trim`, `engine_throttle`, `weapon_ammo_counter`, `mach`, `normal_load_factor_g`, `normal_load_factor_min_g`, `normal_load_factor_max_g`, `angle_of_attack_deg`, `canopy`, `other`.
 
 ## Mission
 
@@ -108,6 +115,6 @@ The library's other names `observed_prefix`, `includes_untimed_packets` and `not
 - Vehicles and owners: `missing_unit_index`, `invalid_unit_index`, `malformed_unit_index`, `malformed_unit_type`, `malformed_owner_slot`, `malformed_owner_current`, `malformed_unit_version`, `model_too_long`, `unit_index_unbound`, `unit_index_ambiguous`, `missing_unit_storage`, `unknown_owner_slot`, `missing_owner`, `player_owner_disagrees`, `player_current_not_confirmed`.
 - After a seek entry or a missing part: `entity_before_entry`, `ecs_registry_before_entry`, `unit_index_before_entry`, `ground_base_before_entry`, `reference_identity_before_entry`.
 - Timeline: `timeline_message_decode`, `timeline_hit_context_detail`, `timeline_ecs_message_decode`, `timeline_damage_baseline_reset`, `timeline_account_changed`, `timeline_damage_without_episode`, `timeline_player_record_omitted`, `timeline_message_limit`, `timeline_repeat_window_full`, `timeline_damage_baseline_budget`, `timeline_part_changes_omitted`, `timeline_chat_decode`, `timeline_text_budget`.
-- Others: `views_decode`, `views_` with a name from above, `projectiles_decode`, `projectiles_unattached` (samples and explosions of no known projectile), `mission_decode`, `mission_undefined_objective`. With `turrets=True`, `views_` also counts turret records. With `vehicle_states=True` also `vehicle_states_decode`, and `vehicle_states_` with a name from above for records that name no live vehicle.
+- Others: `views_decode`, `views_` with a name from above, `projectiles_decode`, `projectiles_unattached` (samples and explosions of no known projectile), `mission_decode`, `mission_undefined_objective`, `client_camera_decode`, `telemetry_decode`. With `turrets=True`, `views_` also counts turret records. With `vehicle_states=True` also `vehicle_states_decode`, and `vehicle_states_` with a name from above for records that name no live vehicle.
 
 The kinds of events are `Literal` types in the [stub](../python/wrpl/_wrpl.pyi), and [`Report.truncated`](../src/report.rs) describes its names in its docstring.

@@ -1,11 +1,11 @@
 # wrpl for Python
 
-Python bindings for reading War Thunder replays (WRPL): players, vehicles, world states, movement, gameplay events, statistics, missions, projectiles, turret angles, recorded camera and aim, and recorded rounds, crew, repairs and fires.
+Python bindings for reading War Thunder replays (WRPL): players, vehicles, world states, movement, gameplay events, statistics, missions, projectiles, turret angles, server camera and aim, recorded rounds, crew, repairs and fires, and client-recording camera and aircraft cockpit telemetry.
 
 The package is a layer over two Rust libraries, which do all decoding and reconstruction:
 
-- [wrpl](https://github.com/bruno-kunert/wrpl) 0.2.3 parses the format.
-- [wrpl-reconstruct](https://github.com/bruno-kunert/wrpl-reconstruct) 0.5.0 follows entities, players and states over time.
+- [wrpl](https://github.com/bruno-kunert/wrpl) 0.3.0 parses the format.
+- [wrpl-reconstruct](https://github.com/bruno-kunert/wrpl-reconstruct) 0.6.0 follows entities, players and states over time.
 
 It reads client recordings and multipart server recordings of the formats `0x18C2D` and `0x18C37`. It offers the results of the reconstruction, not every message of the format.
 
@@ -22,7 +22,7 @@ There are wheels for CPython 3.11 and later on x86_64, for Windows and for Linux
 From the repository:
 
 ```
-pip install git+https://github.com/bruno-kunert/wrpl-python@v0.3.1
+pip install git+https://github.com/bruno-kunert/wrpl-python@v0.4.0
 ```
 
 macOS, ARM, musl, PyPy and free-threaded Python are not tested, and there are no wheels for them.
@@ -50,9 +50,11 @@ A synthetic recording to try it is in [tests/data/demo](https://github.com/bruno
 |---|---|
 | `timeline=True` (default) | `players`, `events`, `outcome`, `mission`, `projectiles`, `Player.history`, statistics, bot flags |
 | `world=True` | `Vehicle.track`, `Vehicle.state_at`, `world_at`, `resolve` |
-| `views=True` | Camera and aim: `Vehicle.views`, `view_at`. Only server recordings have any |
+| `views=True` | Server camera and aim (`0xF0CC`): `Vehicle.views`, `view_at`. Only server recordings have any |
 | `turrets=True` | Turret angles of ground vehicles and ships: `Vehicle.turrets`, `turrets_at`. They cost [memory and time](https://github.com/bruno-kunert/wrpl-python#memory-and-speed), above all for ships |
 | `vehicle_states=True` | Rounds, loading, repairs, replenishment, crew, healing, fires, extinguishers and stowages: `Vehicle.history` |
+| `client_camera=True` | Client camera poses, mode changes and local-player bindings: `Report.client_camera`, `client_camera_at`. Client recordings only |
+| `telemetry=True` | Aircraft cockpit telemetry of the recording player's aircraft: `Report.telemetry`, `telemetry_at`. Client recordings only |
 | `names=True`, `chat=True` | Recorded player names and chat text, which are personal data |
 | `seek_part=N` | Starts at a server's seek snapshot. The report is partial |
 | `limits=wrpl.Limits(...)` | Other limits than the defaults |
@@ -78,7 +80,7 @@ for player in report.players:
 
 Lookups take a time in ms, a `Packet` such as `event.at`, or a `Moment`. `resolve` takes only a time.
 
-The packet clock can go back. A time in one of the ranges of `Report.regressed_times` names no state, so every lookup by it raises `UnavailableError`. A packet always names one. After `Report.highest_ms`, `resolve`, the world and vehicle states raise it too, while the other lookups [give the last value](https://github.com/bruno-kunert/wrpl-python/blob/main/docs/design.md#lookups-by-time).
+The packet clock can go back. A time in one of the ranges of `Report.regressed_times` names no state, so every lookup by it raises `UnavailableError`. A packet always names one. After `Report.highest_ms`, `resolve`, the world, vehicle states, client camera and aircraft telemetry raise it too, while the other lookups [give the last value](https://github.com/bruno-kunert/wrpl-python/blob/main/docs/design.md#lookups-by-time).
 
 ### Movement and gameplay events
 
@@ -155,6 +157,27 @@ A `Span` is a value with the first and the last packet that recorded it. The val
 
 In client recordings, rounds of tanks and ships are recorded for the recorder's vehicle only. Those of aircraft are without groups there, because the recorded ones are out of date. Loading is not recorded for aircraft, and crew, repairs, fires and the rest only for ground vehicles and ships.
 
+### Client camera and aircraft cockpit telemetry
+
+Client recordings (not server recordings) contain the recording player's camera stream and, while flying an aircraft with a cockpit, sparse cockpit instrument telemetry:
+
+```python
+client_report = recording.reconstruct(world=True, client_camera=True, telemetry=True)
+camera = client_report.client_camera
+telemetry = client_report.telemetry
+print("client camera samples:", len(camera.samples), "telemetry samples:", len(telemetry.samples))
+if camera.samples:
+    sample = camera.samples[0].value
+    print("camera ref:", sample.reference.kind, "fov:", sample.fov_degrees)
+if telemetry.samples:
+    cockpit = telemetry.samples[0].value
+    print("IAS m/s:", cockpit.ias_mps, "throttle:", cockpit.throttle(0))
+```
+
+Client camera (`client_camera=True`) is a separate data source from server-only `View` (`views=True`). `CameraSample.world_position(reference_episode, reference_position)` returns `None` whenever the reference is dead (`hero_non_alive`), unresolved (`attached_unresolved`), unavailable, or mismatched. Attached references return `VehicleId` for known vehicles, `ProjectileId` for retained projectiles (`timeline=True` and not truncated), and generic `EpisodeId` when the entity's kind cannot be established reliably (never exposing an attached projectile as a `VehicleId`).
+
+Cockpit telemetry (`telemetry=True`) describes only the recording player's active aircraft when it has a cockpit (never other aircraft, ground vehicles, or cockpit-less vehicles). Available channels depend on cockpit instrumentation, missing channels return `None` and must not be interpreted as zero, and recorded cockpit instruments remain distinct from derived `MotionSample` vehicle movement.
+
 The [examples](https://github.com/bruno-kunert/wrpl-python/tree/main/examples) are complete programs. From a checkout:
 
 ```
@@ -164,11 +187,14 @@ python examples/track.py tests/data/demo/0000.wrpl tests/data/demo/0001.wrpl
 python examples/timeline.py 0 tests/data/demo/0000.wrpl tests/data/demo/0001.wrpl
 python examples/aim.py 60000 tests/data/demo/0000.wrpl tests/data/demo/0001.wrpl
 python examples/vehicle_status.py 8000 tests/data/states/0000.wrpl
+python examples/camera.py tests/data/client_flight/0000.wrpl
+python examples/telemetry.py tests/data/client_flight/0000.wrpl
+python examples/flight_report.py flight.html
 python examples/plot_tracks.py tracks.png tests/data/demo/0000.wrpl tests/data/demo/0001.wrpl
 python examples/replay_page.py replay.html tests/data/combat/0000.wrpl tests/data/combat/0003.wrpl
 ```
 
-`plot_tracks.py` needs `matplotlib`. `replay_page.py` writes a page to play zones, tickets, a missile and a turret in a browser, without a network. The docstrings describe each class: `help(wrpl.Player)`.
+`plot_tracks.py` needs `matplotlib`. `flight_report.py` writes a self-contained SVG flight telemetry page from synthetic data (or from client recordings passed after the output path). `replay_page.py` writes a page to play zones, tickets, a missile and a turret in a browser, without a network. The docstrings describe each class: `help(wrpl.Player)`.
 
 ## What is not known
 
@@ -186,7 +212,9 @@ A recording does not tell everything, and a report does not hold what was not as
 Limits of what the values mean:
 
 - Nothing is interpolated.
-- The recorded camera and aim are not what the player saw.
+- Server `View` (`views=True`, `0xF0CC`) exists only in server recordings and is what the client sent, not what the player saw. It is a separate data source from client camera (`client_camera=True`).
+- Client camera (`0xD043`, `0xD045`) and aircraft cockpit telemetry (`0xD04A`) are available only in client recordings (server recordings can emit `0xD044` only with the `0xFFFFFFFF` clear sentinel, recorded as `None` in `ClientCamera.mode_changes`). Whether `CameraSample.fov_degrees` is horizontal, vertical or aspect-normalized FOV is unresolved.
+- Cockpit telemetry describes only the recording player's active aircraft when it has a cockpit (never other aircraft in the battle, ground vehicles, or cockpit-less vehicles). Available channels depend on cockpit instrumentation (glass-cockpit aircraft can omit analog flight gauges). Missing channels are ambiguous between unmounted and `|value| <= 1e-5` and must not be interpreted as zero. Recorded cockpit telemetry remains distinct from derived `MotionSample` movement (`cockpit_altimeter` uses cockpit-calibrated metres or feet plus an unrecorded map datum; `MotionSample.velocity` is world speed, not true airspeed; `MotionSample.position[1]` is world Y elevation, not confirmed MSL altitude).
 - The bot flag belongs to a time and not to an account.
 - A hit does not record the exact place or velocity of the impact.
 - Why tickets changed, whether a zone is contested and who was in it without a credit are not recorded.
@@ -200,7 +228,7 @@ Limits of what the values mean:
 - Shots, launch messages and sensor targets, which wrpl-reconstruct has, are not offered yet.
 - The statistic `kills` counts aircraft only, `ground_kills` and `naval_kills` the others.
 
-The [documentation of wrpl-reconstruct](https://github.com/bruno-kunert/wrpl-reconstruct/tree/v0.5.0/docs) says what each value means and how it was checked.
+The [documentation of wrpl-reconstruct](https://github.com/bruno-kunert/wrpl-reconstruct/tree/v0.6.0/docs) says what each value means and how it was checked.
 
 ## Errors
 
@@ -217,11 +245,11 @@ These end without a report. Missing parts do not: they give an incomplete report
 
 ## Privacy
 
-Player names and chat need a request. Account IDs, the session ID, the wall clock and file paths are not available at all.
+Player names and chat need a request. Account IDs, the session ID, the recording header's wall-clock timestamp and file paths are not available at all. When `telemetry=True` is enabled on a client recording, analog cockpit clock channels (`TelemetryChannel.HOST_CLOCK_*`) preserve the recorded 12-hour local time of day from the recorder's host.
 
 ## Memory and speed
 
-A report stays in Rust. `players`, `events`, `history`, `track`, `views`, `turrets`, `projectiles`, `samples`, and `objectives`, `events` and `tickets` of a mission and the lists of `Vehicle.history` are sequences that make an object when it is read, so loops and slices cost only what they use. Each object keeps the whole report alive, except the values: samples, observations, spans, mission events, identities and event details.
+A report stays in Rust. `players`, `events`, `history`, `track`, `views`, `turrets`, `projectiles`, `samples`, `mode_changes`, `local_players`, and `objectives`, `events` and `tickets` of a mission and the lists of `Vehicle.history` are sequences that make an object when it is read, so loops and slices cost only what they use. Each object keeps the whole report alive, except the values: samples, observations, spans, mission events, identities and event details.
 
 The limits hold for the lists in Rust, 1 GiB together by default. They are no limit on the process, and Python objects that you keep come on top, about 170 bytes for a `MotionSample` in a list.
 
@@ -247,6 +275,8 @@ Best of 5 runs with `world=True, views=True` on the largest of 127 recordings th
 | Server, naval, 59 MB | 3.3 s, 39 MiB | 5.3 s, 52 MiB | 45,908 |
 
 Reading all values of the naval recording once takes 19 ms, and a lookup takes about 1 µs.
+
+`client_camera=True, telemetry=True` adds little overhead on real client recordings (and none on server recordings): on a 22,371-camera / 3,732-telemetry Air RB client recording on the same machine, reconstruction rose from 200 ms / 49 MiB RSS to 212 ms / 54 MiB RSS (+5.2 MiB retained), iterating all 26,103 samples took 4.4 ms, and single lookups took 2–17 µs.
 
 Other threads run during `open`, `reconstruct` and `world_at`, and reports can be shared between threads. A reconstruction cannot be interrupted with Ctrl+C before it ends.
 

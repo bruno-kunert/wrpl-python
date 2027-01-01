@@ -226,13 +226,16 @@ impl Recording {
     /// Reads the recording once and keeps what is asked for.
     ///
     /// `timeline` is for players, events, statistics and the outcome, `world` for movement
-    /// and lookups of the world, `views` for camera and aim, `turrets` for turret angles, which
-    /// need much memory for ships, and `vehicle_states` for rounds, loading, repairs, crew, fires
-    /// and more in `Vehicle.history`. `names` and `chat` make personal data available. `seek_part`
-    /// starts at a server's seek snapshot instead of part 0, which gives a partial report. Other
-    /// threads run meanwhile.
+    /// and lookups of the world, `views` for server-only camera and aim (`0xF0CC`), `turrets`
+    /// for turret angles, which need much memory for ships, `vehicle_states` for rounds,
+    /// loading, repairs, crew, fires and more in `Vehicle.history`, `client_camera` for the
+    /// client-only camera stream (`0xD043`/`0xD044`/`0xD045`), and `telemetry` for the
+    /// client-only aircraft cockpit telemetry (`0xD04A`) of the recording player's aircraft.
+    /// `names` and `chat` make personal data available. `seek_part` starts at a server's seek
+    /// snapshot instead of part 0, which gives a partial report. Other threads run meanwhile.
     #[pyo3(signature = (*, timeline = true, world = false, views = false, turrets = false,
-        vehicle_states = false, names = false, chat = false, seek_part = None, limits = None))]
+        vehicle_states = false, client_camera = false, telemetry = false, names = false,
+        chat = false, seek_part = None, limits = None))]
     #[expect(clippy::too_many_arguments, reason = "keyword arguments")]
     fn reconstruct(
         &self,
@@ -242,6 +245,8 @@ impl Recording {
         views: bool,
         turrets: bool,
         vehicle_states: bool,
+        client_camera: bool,
+        telemetry: bool,
         names: bool,
         chat: bool,
         seek_part: Option<u16>,
@@ -259,6 +264,8 @@ impl Recording {
             views,
             turrets,
             vehicle_states,
+            client_camera,
+            telemetry,
             names,
             chat,
             seek_part,

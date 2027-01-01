@@ -85,3 +85,84 @@ def test_plot(tmp_path: Path) -> None:
     own = {"MPLBACKEND": "agg", "MPLCONFIGDIR": str(tmp_path)}
     subprocess.run(command, check=True, env=os.environ | own)
     assert out.read_bytes().startswith(b"\x89PNG")
+
+
+def test_camera_and_telemetry_examples() -> None:
+    cam_done = subprocess.run(
+        [sys.executable, "-X", "utf8", EXAMPLES / "camera.py", *parts("client_flight")],
+        capture_output=True,
+        encoding="utf-8",
+    )
+    assert cam_done.returncode == 0, cam_done.stderr
+    assert "camera samples=9" in cam_done.stdout
+    assert "ref=hero" in cam_done.stdout
+
+    tel_done = subprocess.run(
+        [sys.executable, "-X", "utf8", EXAMPLES / "telemetry.py", *parts("client_flight")],
+        capture_output=True,
+        encoding="utf-8",
+    )
+    assert tel_done.returncode == 0, tel_done.stderr
+    assert "telemetry samples=3" in tel_done.stdout
+    assert "demo/fighter" in tel_done.stdout
+
+    # Also handle server recordings and gapped/clock-regressed client recordings cleanly.
+    for fixture in ("demo", "client_flight_clock", "client_flight_gaps"):
+        for script in ("camera.py", "telemetry.py"):
+            done = subprocess.run(
+                [sys.executable, "-X", "utf8", EXAMPLES / script, *parts(fixture)],
+                capture_output=True,
+                encoding="utf-8",
+            )
+            assert done.returncode == 0, f"{script} on {fixture}: {done.stderr}"
+
+
+def test_flight_report_example(tmp_path: Path) -> None:
+    synthetic_out = tmp_path / "synthetic.html"
+    done = subprocess.run(
+        [sys.executable, "-X", "utf8", EXAMPLES / "flight_report.py", synthetic_out],
+        capture_output=True,
+        encoding="utf-8",
+    )
+    assert done.returncode == 0, done.stderr
+    text = synthetic_out.read_text("utf-8")
+    assert text.count("<svg") == 5
+    assert "Derived world speed" in text and "axis unresolved" in text
+    assert "NaN" not in text and "Infinity" not in text
+
+    # Refuses to overwrite an existing file
+    again = subprocess.run(
+        [sys.executable, "-X", "utf8", EXAMPLES / "flight_report.py", synthetic_out],
+        capture_output=True,
+        encoding="utf-8",
+    )
+    assert again.returncode != 0
+
+    # Also works on a local client recording (including 1-point circle markers) and server recording
+    replay_out = tmp_path / "replay.html"
+    done_replay = subprocess.run(
+        [
+            sys.executable,
+            "-X",
+            "utf8",
+            EXAMPLES / "flight_report.py",
+            replay_out,
+            *parts("client_flight"),
+        ],
+        capture_output=True,
+        encoding="utf-8",
+    )
+    assert done_replay.returncode == 0, done_replay.stderr
+    replay_text = replay_out.read_text("utf-8")
+    assert replay_text.count("<svg") == 5
+    assert "<circle " in replay_text
+    assert "NaN" not in replay_text and "Infinity" not in replay_text
+
+    server_out = tmp_path / "server.html"
+    done_server = subprocess.run(
+        [sys.executable, "-X", "utf8", EXAMPLES / "flight_report.py", server_out, *parts("demo")],
+        capture_output=True,
+        encoding="utf-8",
+    )
+    assert done_server.returncode == 0, done_server.stderr
+    assert "No recorded samples" in server_out.read_text("utf-8")
