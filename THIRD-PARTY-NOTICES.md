@@ -35,5 +35,5 @@ under Apache-2.0.
 | [self_cell](https://github.com/Voultapher/self_cell) | 1.3.0 | Apache-2.0 OR GPL-2.0-only |
 | [simd-adler32](https://github.com/mcountryman/simd-adler32) | 0.3.10 | MIT |
 | [twox-hash](https://github.com/shepmaster/twox-hash) | 2.1.5 | MIT |
-| [wrpl](https://github.com/bruno-kunert/wrpl) | 0.2.3 | MIT OR Apache-2.0 |
-| [wrpl-reconstruct](https://github.com/bruno-kunert/wrpl-reconstruct) | 0.5.0 | MIT OR Apache-2.0 |
+| [wrpl](https://github.com/bruno-kunert/wrpl) | 0.3.0 | MIT OR Apache-2.0 |
+| [wrpl-reconstruct](https://github.com/bruno-kunert/wrpl-reconstruct) | 0.6.0 | MIT OR Apache-2.0 |

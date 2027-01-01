@@ -8,6 +8,7 @@
 
 use pyo3::prelude::*;
 
+mod client_camera;
 mod errors;
 mod events;
 mod mission;
@@ -17,6 +18,7 @@ mod projectiles;
 mod recording;
 mod records;
 mod report;
+mod telemetry;
 mod turrets;
 mod values;
 mod vehicle_state;
@@ -24,6 +26,8 @@ mod vehicles;
 
 #[pymodule]
 mod _wrpl {
+    #[pymodule_export]
+    use crate::client_camera::{CameraReference, CameraSample, ClientCamera, LocalPlayerBinding};
     #[pymodule_export]
     use crate::events::{
         Award, BotFlag, ChatMessage, DamageNotice, DeathNotice, Event, HealthChange, Hit,
@@ -49,6 +53,8 @@ mod _wrpl {
     use crate::records::Records;
     #[pymodule_export]
     use crate::report::{Limits, Outcome, PartGap, Report, ResultRow, Results};
+    #[pymodule_export]
+    use crate::telemetry::{AircraftTelemetry, TelemetryChannel, TelemetrySample};
     #[pymodule_export]
     use crate::turrets::{Turret, TurretAngles, TurretState};
     #[pymodule_export]

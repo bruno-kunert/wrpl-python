@@ -186,6 +186,18 @@ def read_everything(report: wrpl.Report) -> None:
     ):
         with contextlib.suppress(wrpl.UnavailableError):
             repr(lookup((report.end_ms or 0) // 2))
+    with contextlib.suppress(wrpl.NotRequestedError):
+        cam = report.client_camera
+        repr((cam.samples[:], cam.mode_changes[:], cam.local_players[:]))
+        with contextlib.suppress(wrpl.UnavailableError):
+            repr(cam.at((report.end_ms or 0) // 2))
+        with contextlib.suppress(wrpl.UnavailableError):
+            repr(cam.mode_at((report.end_ms or 0) // 2))
+    with contextlib.suppress(wrpl.NotRequestedError):
+        tel = report.telemetry
+        repr((tel.samples[:], tel.observed_channels()))
+        with contextlib.suppress(wrpl.UnavailableError):
+            repr(tel.at((report.end_ms or 0) // 2))
 
 
 def test_damaged_payloads_are_counted() -> None:
@@ -238,7 +250,8 @@ def test_damaged_bytes_raise_only_known_errors() -> None:
     """A panic would be a `BaseException` and fail the test."""
     choose = random.Random(1)
     sources = [
-        parts(name)[0].read_bytes() for name in ("demo", "client", "seek", "combat", "states")
+        parts(name)[0].read_bytes()
+        for name in ("demo", "client", "seek", "combat", "states", "client_flight")
     ]
     kinds = set()
     for _ in range(600):
@@ -248,7 +261,12 @@ def test_damaged_bytes_raise_only_known_errors() -> None:
         del data[choose.choice([len(data), choose.randrange(len(data))]) :]
         try:
             report = wrpl.open(bytes(data)).reconstruct(
-                world=True, views=True, turrets=True, vehicle_states=True
+                world=True,
+                views=True,
+                turrets=True,
+                vehicle_states=True,
+                client_camera=True,
+                telemetry=True,
             )
             read_everything(report)
         except (wrpl.WrplError, ValueError) as error:

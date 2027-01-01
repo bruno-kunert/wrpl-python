@@ -4,13 +4,16 @@
 //! can add variants in a minor release. One that is not known here is [`OTHER`], or
 //! `timeline_other`, and is never given the name of another one. The names are those of `wrpl-export`.
 
+use wr::client_camera::{CameraGap, CameraReference};
 use wr::mission::{AreaShape, MissionGap, ObjectiveClass, ObjectiveKind, OutcomeGap, SessionState};
 use wr::players::{Basis, HistoryGap, VehicleGap};
 use wr::projectiles::{GuidanceKind, ProjectileClass, ProjectileEnd};
 use wr::stats::{ResultStatus, Stat};
+use wr::telemetry::TelemetryGap;
 use wr::timeline::{ClientDamageRole, TargetGap, TimelineIssue};
 use wr::vehicle_state::{CountdownEnd, ReplenishmentKind, StateGap};
 use wr::weapons::ViewGap;
+use wr::wrpl::mpi::float_bank::FloatChannel;
 use wr::wrpl::recording::{PartRole, StreamOutcome};
 use wr::wrpl::reflection::ObjectiveStatus;
 use wr::{
@@ -80,6 +83,92 @@ impl Name for StateGap {
             Self::MissingPart => "missing_part",
             Self::AfterEnd => "after_end",
             Self::Untimed => "untimed",
+            _ => OTHER,
+        }
+    }
+}
+
+impl Name for CameraGap {
+    fn name(self) -> &'static str {
+        match self {
+            Self::NotRequested => "not_requested",
+            Self::NotObserved => "not_observed",
+            Self::Ended => "ended",
+            Self::MissingPart => "missing_part",
+            Self::AfterEnd => "after_end",
+            Self::Untimed => "untimed",
+            _ => OTHER,
+        }
+    }
+}
+
+impl Name for TelemetryGap {
+    fn name(self) -> &'static str {
+        match self {
+            Self::NotRequested => "not_requested",
+            Self::NotObserved => "not_observed",
+            Self::Ended => "ended",
+            Self::MissingPart => "missing_part",
+            Self::AfterEnd => "after_end",
+            Self::Untimed => "untimed",
+            _ => OTHER,
+        }
+    }
+}
+
+impl Name for CameraReference {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Hero(_) => "hero",
+            Self::HeroNonAlive { .. } => "hero_non_alive",
+            Self::Attached(_) => "attached",
+            Self::AttachedUnresolved(_) => "attached_unresolved",
+            Self::Unavailable => "unavailable",
+            _ => OTHER,
+        }
+    }
+}
+
+impl Name for FloatChannel {
+    fn name(self) -> &'static str {
+        match self {
+            Self::IndicatedAirspeed => "indicated_airspeed",
+            Self::RudderPedal => "rudder_pedal",
+            Self::ElevatorStick => "elevator_stick",
+            Self::AileronStick => "aileron_stick",
+            Self::VerticalSpeed => "vertical_speed",
+            Self::AltimeterMod10k => "altimeter_mod_10k",
+            Self::AltimeterMod1k => "altimeter_mod_1k",
+            Self::Altimeter => "altimeter",
+            Self::RadioAltimeter => "radio_altimeter",
+            Self::HorizonRoll => "horizon_roll",
+            Self::HorizonPitch => "horizon_pitch",
+            Self::SlipIndicator => "slip_indicator",
+            Self::TurnRate => "turn_rate",
+            Self::CompassHeading => "compass_heading",
+            Self::HostClockHour => "host_clock_hour",
+            Self::HostClockMinute => "host_clock_minute",
+            Self::HostClockSecond => "host_clock_second",
+            Self::EngineRpm(_) => "engine_rpm",
+            Self::EngineOilTemperatureC(_) => "engine_oil_temperature_c",
+            Self::EngineCoolantOrExhaustTemperatureC(_) => {
+                "engine_coolant_or_exhaust_temperature_c"
+            }
+            Self::FuelMassKg => "fuel_mass_kg",
+            Self::EngineFuelFlowKgPerMin(_) => "engine_fuel_flow_kg_per_min",
+            Self::Airbrake => "airbrake",
+            Self::LandingGear => "landing_gear",
+            Self::Flaps => "flaps",
+            Self::WingSweep => "wing_sweep",
+            Self::ElevatorTrim => "elevator_trim",
+            Self::EngineThrottle(_) => "engine_throttle",
+            Self::WeaponAmmoCounter(_) => "weapon_ammo_counter",
+            Self::Mach => "mach",
+            Self::NormalLoadFactorG => "normal_load_factor_g",
+            Self::NormalLoadFactorMinG => "normal_load_factor_min_g",
+            Self::NormalLoadFactorMaxG => "normal_load_factor_max_g",
+            Self::AngleOfAttackDeg => "angle_of_attack_deg",
+            Self::Canopy => "canopy",
             _ => OTHER,
         }
     }

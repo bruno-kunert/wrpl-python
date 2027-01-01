@@ -39,8 +39,10 @@ macro_rules! all {
 
 #[test]
 fn gaps() {
+    use wr::client_camera::CameraGap;
     use wr::mission::{MissionGap, OutcomeGap};
     use wr::players::{HistoryGap, VehicleGap};
+    use wr::telemetry::TelemetryGap;
     use wr::timeline::TargetGap;
     use wr::vehicle_state::StateGap;
     use wr::{AssociationGap, CutoffStatus, EntityGap, weapons::ViewGap};
@@ -61,6 +63,14 @@ fn gaps() {
     check(
         "",
         all!(StateGap: NotObserved Removed Ended MissingPart AfterEnd Untimed),
+    );
+    check(
+        "",
+        all!(CameraGap: NotRequested NotObserved Ended MissingPart AfterEnd Untimed),
+    );
+    check(
+        "",
+        all!(TelemetryGap: NotRequested NotObserved Ended MissingPart AfterEnd Untimed),
     );
     check(
         "",
@@ -158,6 +168,94 @@ fn vehicle_states() {
             CoaxialGun Mortar),
     );
     check("", all!(CountdownEnd: RanOut Paused Stopped Changed));
+}
+
+#[test]
+fn client_camera_and_telemetry() {
+    use wr::client_camera::CameraReference;
+    use wr::wrpl::ecs::EntityId;
+    use wr::wrpl::mpi::float_bank::FloatChannel;
+    use wr::{Episode, UnitState};
+
+    let ep = Episode {
+        entity: EntityId(1),
+        first_packet: 0,
+    };
+    for (reference, expected) in [
+        (CameraReference::Hero(ep), "hero"),
+        (
+            CameraReference::HeroNonAlive {
+                episode: ep,
+                state: UnitState::Dead,
+            },
+            "hero_non_alive",
+        ),
+        (CameraReference::Attached(ep), "attached"),
+        (
+            CameraReference::AttachedUnresolved(None),
+            "attached_unresolved",
+        ),
+        (CameraReference::Unavailable, "unavailable"),
+    ] {
+        assert_eq!(reference.name(), expected);
+        assert!(DOCUMENTED.contains(&format!("`{expected}`")), "{expected}");
+    }
+
+    for (channel, expected) in [
+        (FloatChannel::IndicatedAirspeed, "indicated_airspeed"),
+        (FloatChannel::RudderPedal, "rudder_pedal"),
+        (FloatChannel::ElevatorStick, "elevator_stick"),
+        (FloatChannel::AileronStick, "aileron_stick"),
+        (FloatChannel::VerticalSpeed, "vertical_speed"),
+        (FloatChannel::AltimeterMod10k, "altimeter_mod_10k"),
+        (FloatChannel::AltimeterMod1k, "altimeter_mod_1k"),
+        (FloatChannel::Altimeter, "altimeter"),
+        (FloatChannel::RadioAltimeter, "radio_altimeter"),
+        (FloatChannel::HorizonRoll, "horizon_roll"),
+        (FloatChannel::HorizonPitch, "horizon_pitch"),
+        (FloatChannel::SlipIndicator, "slip_indicator"),
+        (FloatChannel::TurnRate, "turn_rate"),
+        (FloatChannel::CompassHeading, "compass_heading"),
+        (FloatChannel::HostClockHour, "host_clock_hour"),
+        (FloatChannel::HostClockMinute, "host_clock_minute"),
+        (FloatChannel::HostClockSecond, "host_clock_second"),
+        (FloatChannel::EngineRpm(0), "engine_rpm"),
+        (
+            FloatChannel::EngineOilTemperatureC(0),
+            "engine_oil_temperature_c",
+        ),
+        (
+            FloatChannel::EngineCoolantOrExhaustTemperatureC(0),
+            "engine_coolant_or_exhaust_temperature_c",
+        ),
+        (FloatChannel::FuelMassKg, "fuel_mass_kg"),
+        (
+            FloatChannel::EngineFuelFlowKgPerMin(0),
+            "engine_fuel_flow_kg_per_min",
+        ),
+        (FloatChannel::Airbrake, "airbrake"),
+        (FloatChannel::LandingGear, "landing_gear"),
+        (FloatChannel::Flaps, "flaps"),
+        (FloatChannel::WingSweep, "wing_sweep"),
+        (FloatChannel::ElevatorTrim, "elevator_trim"),
+        (FloatChannel::EngineThrottle(0), "engine_throttle"),
+        (FloatChannel::WeaponAmmoCounter(0), "weapon_ammo_counter"),
+        (FloatChannel::Mach, "mach"),
+        (FloatChannel::NormalLoadFactorG, "normal_load_factor_g"),
+        (
+            FloatChannel::NormalLoadFactorMinG,
+            "normal_load_factor_min_g",
+        ),
+        (
+            FloatChannel::NormalLoadFactorMaxG,
+            "normal_load_factor_max_g",
+        ),
+        (FloatChannel::AngleOfAttackDeg, "angle_of_attack_deg"),
+        (FloatChannel::Canopy, "canopy"),
+    ] {
+        assert_eq!(channel.name(), expected);
+        assert!(DOCUMENTED.contains(&format!("`{expected}`")), "{expected}");
+    }
 }
 
 #[test]

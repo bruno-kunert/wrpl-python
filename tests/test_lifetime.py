@@ -50,6 +50,21 @@ def test_new_collections_outlive_the_report() -> None:
     assert turrets[0].value.turrets[1] is None and captures[0].zone == zone.id
 
 
+def test_client_camera_and_telemetry_outlive_the_report() -> None:
+    report = wrpl.open(parts("client_flight")).reconstruct(client_camera=True, telemetry=True)
+    hero = report.vehicles[0].id
+    camera = report.client_camera
+    camera_samples = iter(camera.samples)
+    modes = camera.mode_changes
+    telemetry = report.telemetry
+    hero_samples = iter(telemetry.for_vehicle(hero))
+    del report
+    gc.collect()
+    assert len(list(camera_samples)) == 8 and modes[0].value == 4
+    assert camera.at(300).value.camera_index == 4
+    assert len(list(hero_samples)) == 2 and telemetry.at(300).value.ias_mps is not None
+
+
 def resident() -> int:
     with open("/proc/self/statm") as statm:
         return int(statm.read().split()[1]) * 4096

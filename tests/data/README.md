@@ -2,7 +2,7 @@
 
 Players, vehicles and events are invented. The files were made with the builders of
 `tests/support` in wrpl-reconstruct 0.3.0, those of `states*` with 0.4.0, `steps` and `gaps`
-with 0.5.0.
+with 0.5.0, and `client_flight*` with 0.6.0.
 
 | Directory | Content |
 |---|---|
@@ -20,3 +20,6 @@ with 0.5.0.
 | `gaps` | Parts 0, 3 and 7 of a server recording. The clock after the second missing part begins at 3500 ms, below the 4000 ms before it. A truck is in part 0 and a tank only in part 7 |
 | `untimed` | A second part that begins with packets without a clock: a view, tickets and a kill credited to the slot 65535 |
 | `client` | A client recording with final results, packets without a clock, a second account in slot 6 and a name that is not UTF-8 |
+| `client_flight` | A client recording with pre-spawn camera, hero aircraft, guided-missile attachment, death, entity-ID reuse, omitted `flag_6`, mode changes including `0xFFFFFFFF`, rich and zero-suppressed cockpit telemetry, an unknown raw channel, and decode errors |
+| `client_flight_clock` | Client camera poses, mode changes and cockpit telemetry while the packet clock goes back from 3000 to 2000 ms |
+| `client_flight_gaps` | Parts 0 and 2 of a client recording (skipping part 1) with camera and cockpit telemetry on both sides |
