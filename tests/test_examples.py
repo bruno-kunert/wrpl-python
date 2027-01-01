@@ -106,6 +106,16 @@ def test_camera_and_telemetry_examples() -> None:
     assert "telemetry samples=3" in tel_done.stdout
     assert "demo/fighter" in tel_done.stdout
 
+    # Also handle server recordings and gapped/clock-regressed client recordings cleanly.
+    for fixture in ("demo", "client_flight_clock", "client_flight_gaps"):
+        for script in ("camera.py", "telemetry.py"):
+            done = subprocess.run(
+                [sys.executable, "-X", "utf8", EXAMPLES / script, *parts(fixture)],
+                capture_output=True,
+                encoding="utf-8",
+            )
+            assert done.returncode == 0, f"{script} on {fixture}: {done.stderr}"
+
 
 def test_flight_report_example(tmp_path: Path) -> None:
     synthetic_out = tmp_path / "synthetic.html"
@@ -128,7 +138,7 @@ def test_flight_report_example(tmp_path: Path) -> None:
     )
     assert again.returncode != 0
 
-    # Also works on a local client recording
+    # Also works on a local client recording (including 1-point circle markers) and server recording
     replay_out = tmp_path / "replay.html"
     done_replay = subprocess.run(
         [
@@ -145,4 +155,14 @@ def test_flight_report_example(tmp_path: Path) -> None:
     assert done_replay.returncode == 0, done_replay.stderr
     replay_text = replay_out.read_text("utf-8")
     assert replay_text.count("<svg") == 5
+    assert "<circle " in replay_text
     assert "NaN" not in replay_text and "Infinity" not in replay_text
+
+    server_out = tmp_path / "server.html"
+    done_server = subprocess.run(
+        [sys.executable, "-X", "utf8", EXAMPLES / "flight_report.py", server_out, *parts("demo")],
+        capture_output=True,
+        encoding="utf-8",
+    )
+    assert done_server.returncode == 0, done_server.stderr
+    assert "No recorded samples" in server_out.read_text("utf-8")

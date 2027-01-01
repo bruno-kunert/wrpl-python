@@ -17,7 +17,7 @@ The library's joins borrow the report, and the players borrow the joins. `self_c
 
 Nothing changes after a reconstruction. All classes are frozen and none refers to another Python object in a way that could form a cycle. This crate has no `unsafe` code of its own.
 
-Small values are copied instead: samples, views, client camera and cockpit telemetry samples, turret states, spans with recorded states of vehicles, identities, packets, and events of the mission and their details. They do not keep the report alive.
+Small values are copied instead: samples, views, client camera and cockpit telemetry samples, turret states, spans with recorded states of vehicles, identities, packets, and events of the mission and their details. They do not keep the report alive. `CameraReference.target` and `CameraSample.reference_episode` return `ProjectileId` for `"attached"` projectiles when `timeline=True` and `Report.projectiles` retained the projectile, falling back to `VehicleId` otherwise.
 
 ## Directions
 
@@ -59,7 +59,7 @@ A packet always names one state. A time does not always, and then no lookup puts
 - If the recording ends early, the world and `resolve` also refuse the highest clock itself, as `incomplete_tail`.
 - `resolve` tells a time after the recording from one in it.
 
-A packet without a clock can leave a time open too. Lookups of players, views, turrets and vehicle states are `untimed` while the next record in their list has no clock, which can be longer than necessary. The mission is `untimed` between the clocks around such a packet if it holds a value of the same team or objective, or of the match, or if a limit ended the list there. Lookups of the world include such packets, and `resolve` tells it with `Moment.is_exact`.
+A packet without a clock can leave a time open too. Lookups of players, views, turrets, vehicle states, client camera and aircraft telemetry are `untimed` while the next record in their list has no clock, which can be longer than necessary. The mission is `untimed` between the clocks around such a packet if it holds a value of the same team or objective, or of the match, or if a limit ended the list there. Lookups of the world include such packets, and `resolve` tells it with `Moment.is_exact`.
 
 To play a recording, resolve each time once and use that `Moment` for every lookup. In a range, keep the last one until a time resolves again. To see the packets of a range too, step through packets, as [`replay_page.py`](../examples/replay_page.py) does. `World.time_ms` is then the clock to show. Do not sort packets by time.
 

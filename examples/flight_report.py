@@ -17,7 +17,7 @@ from typing import TypedDict
 
 import wrpl
 
-Series = list[tuple[float, float]]
+Series = list[tuple[float, float] | None]
 
 
 class ReportData(TypedDict):
@@ -74,6 +74,9 @@ def synthetic_data() -> ReportData:
         if t < 6.0:
             gear.append((t, max(0.05, 1.0 - t / 6.0)))
             flaps.append((t, 0.5))
+        else:
+            gear.append(None)
+            flaps.append(None)
 
     return {
         "title": "Synthetic flight (no replay input)",
@@ -114,29 +117,29 @@ def replay_data(paths: list[str]) -> ReportData:
     gear: Series = []
     flaps: Series = []
 
-    hero_id: wrpl.VehicleId | None = None
-    for obs in telemetry.samples:
+    def push(series: Series, t: float, value: float | None, scale: float = 1.0) -> None:
+        if value is not None and math.isfinite(value):
+            series.append((t, value * scale))
+        else:
+            series.append(None)
+
+    hero_id: wrpl.VehicleId | None = next(
+        (obs.value.vehicle for obs in telemetry.samples if obs.value.vehicle is not None),
+        None,
+    )
+    tel_source = telemetry.for_vehicle(hero_id) if hero_id is not None else telemetry.samples
+    for obs in tel_source:
         if obs.time_ms is None:
             continue
         t = obs.time_ms / 1000.0
         s = obs.value
-        if hero_id is None and s.vehicle is not None:
-            hero_id = s.vehicle
-        if s.ias_mps is not None and math.isfinite(s.ias_mps):
-            ias_kmh.append((t, s.ias_mps * 3.6))
-        if s.cockpit_altimeter is not None and math.isfinite(s.cockpit_altimeter):
-            cockpit_alt.append((t, s.cockpit_altimeter))
-        if s.normal_g is not None and math.isfinite(s.normal_g):
-            normal_g.append((t, s.normal_g))
-        if s.aoa_degrees is not None and math.isfinite(s.aoa_degrees):
-            aoa_deg.append((t, s.aoa_degrees))
-        thr = s.throttle(0)
-        if thr is not None and math.isfinite(thr):
-            throttle.append((t, thr))
-        if s.gear is not None and math.isfinite(s.gear):
-            gear.append((t, s.gear))
-        if s.flaps is not None and math.isfinite(s.flaps):
-            flaps.append((t, s.flaps))
+        push(ias_kmh, t, s.ias_mps, 3.6)
+        push(cockpit_alt, t, s.cockpit_altimeter)
+        push(normal_g, t, s.normal_g)
+        push(aoa_deg, t, s.aoa_degrees)
+        push(throttle, t, s.throttle(0))
+        push(gear, t, s.gear)
+        push(flaps, t, s.flaps)
 
     if hero_id is not None:
         for pt in report.vehicle(hero_id).track:
@@ -145,17 +148,13 @@ def replay_data(paths: list[str]) -> ReportData:
             t = pt.time_ms / 1000.0
             vx, vy, vz = pt.velocity
             speed = math.sqrt(vx * vx + vy * vy + vz * vz)
-            if math.isfinite(speed):
-                world_speed_kmh.append((t, speed * 3.6))
-            if math.isfinite(pt.position[1]):
-                world_y_m.append((t, pt.position[1]))
+            push(world_speed_kmh, t, speed, 3.6)
+            push(world_y_m, t, pt.position[1])
 
     for cam_obs in camera.samples:
         if cam_obs.time_ms is None:
             continue
-        fov = cam_obs.value.fov_degrees
-        if fov is not None and math.isfinite(fov):
-            cam_fov.append((cam_obs.time_ms / 1000.0, fov))
+        push(cam_fov, cam_obs.time_ms / 1000.0, cam_obs.value.fov_degrees)
 
     mode_markers = [
         (m.time_ms / 1000.0, f"m{m.value}")
@@ -204,7 +203,12 @@ def svg_chart(
     plot_w = width - left - right
     plot_h = height - top - bottom
 
-    pts = [p for _, _, s in curves for p in s if math.isfinite(p[0]) and math.isfinite(p[1])]
+    pts = [
+        p
+        for _, _, s in curves
+        for p in s
+        if p is not None and math.isfinite(p[0]) and math.isfinite(p[1])
+    ]
     if not pts:
         return (
             f'<div class="card"><h3>{html.escape(title)}</h3>'
@@ -264,10 +268,29 @@ def svg_chart(
                 )
     legend: list[str] = []
     for name, color, series in curves:
-        if not series:
+        segments: list[list[tuple[float, float]]] = []
+        current: list[tuple[float, float]] = []
+        for point in series:
+            if point is not None and math.isfinite(point[0]) and math.isfinite(point[1]):
+                current.append(point)
+            elif current:
+                segments.append(current)
+                current = []
+        if current:
+            segments.append(current)
+        if not segments:
             continue
-        poly = " ".join(f"{sx(t):.1f},{sy(v):.1f}" for t, v in series)
-        lines.append(f'<polyline fill="none" stroke="{color}" stroke-width="1.8" points="{poly}"/>')
+        for seg in segments:
+            if len(seg) == 1:
+                tx, ty = seg[0]
+                lines.append(
+                    f'<circle cx="{sx(tx):.1f}" cy="{sy(ty):.1f}" r="2.5" fill="{color}"/>'
+                )
+            else:
+                poly = " ".join(f"{sx(t):.1f},{sy(v):.1f}" for t, v in seg)
+                lines.append(
+                    f'<polyline fill="none" stroke="{color}" stroke-width="1.8" points="{poly}"/>'
+                )
         legend.append(f'<span style="color:{color}">&#9632;</span> {html.escape(name)}')
     lines.append(
         f'<text x="{left}" y="{height - 6}" fill="#9ca3af" font-size="11">{t_min:.1f} s</text>'

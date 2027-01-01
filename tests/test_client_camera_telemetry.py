@@ -108,8 +108,14 @@ def test_client_camera_references_modes_and_safe_world_position() -> None:
     assert s1.reference.active_episode == hero1
     assert s1.reference_episode == hero1
     assert s1.world_position(hero1, (100.0, 1200.0, -50.0)) == (102.0, 1204.0, -68.0)
-    # Wrong episode or non-finite reference position returns None
+    # Wrong episode, cross-type ProjectileId, or non-finite reference position returns None
     assert s1.world_position(hero2, (100.0, 1200.0, -50.0)) is None
+    assert (
+        s1.world_position(
+            wrpl.ProjectileId(hero1.entity, hero1.first_packet), (100.0, 1200.0, -50.0)
+        )
+        is None
+    )
     assert s1.world_position(hero1, (math.nan, 0.0, 0.0)) is None
     with pytest.raises(TypeError):
         s1.world_position("not-an-id", (0.0, 0.0, 0.0))  # type: ignore[arg-type]
@@ -176,7 +182,7 @@ def test_telemetry_typed_channels_zero_suppression_and_per_vehicle() -> None:
     hero1 = rep.vehicles[0].id
     hero2 = rep.vehicles[1].id
 
-    # Sample 0: rich analog cockpit channels + raw unknown channel 499
+    # Sample 0: rich analog cockpit channels + raw unknown channel 515
     s0 = tel.samples[0].value
     assert s0.vehicle == hero1
     assert math.isclose(s0.ias_mps or 0.0, 210.5, rel_tol=1e-6)
@@ -334,3 +340,46 @@ def test_limits_truncation_and_shared_lifetime() -> None:
     assert len(tel.samples) == 3
     assert sample_cam.fov_degrees is not None
     assert sample_tel.ias_mps is not None
+
+
+def test_timeline_false_fallback_retained_bytes_zero_and_seek_part() -> None:
+    # With timeline=False, projectiles are not populated so Attached falls back to VehicleId,
+    # and cross-type ProjectileId is symmetrically rejected by world_position.
+    no_tl = wrpl.open(parts("client_flight")).reconstruct(timeline=False, client_camera=True)
+    attached = no_tl.client_camera.samples[2].value
+    assert attached.reference.kind == "attached"
+    assert isinstance(attached.reference.target, wrpl.VehicleId)
+    assert attached.reference_episode == attached.reference.target
+    ep = attached.reference_episode
+    assert ep is not None
+    assert attached.world_position(ep, (120.0, 1200.0, -40.0)) == (120.0, 1201.5, -46.0)
+    wrong_proj = wrpl.ProjectileId(ep.entity, ep.first_packet)
+    assert attached.world_position(wrong_proj, (120.0, 1200.0, -40.0)) is None
+
+    # retained_bytes=0 truncates both client camera and telemetry and surfaces `ended`.
+    zero_mem = wrpl.open(parts("client_flight")).reconstruct(
+        client_camera=True,
+        telemetry=True,
+        limits=wrpl.Limits(retained_bytes=0),
+    )
+    assert "client_camera" in zero_mem.truncated
+    assert "telemetry" in zero_mem.truncated
+    assert len(zero_mem.client_camera.samples) == 0
+    assert len(zero_mem.telemetry.samples) == 0
+    with pytest.raises(wrpl.UnavailableError) as cam_end:
+        zero_mem.client_camera_at(300)
+    assert cam_end.value.reason == "ended"
+    with pytest.raises(wrpl.UnavailableError) as tel_end:
+        zero_mem.telemetry_at(300)
+    assert tel_end.value.reason == "ended"
+
+    # Server seek entry: before-entry time is missing_part, after-end time is after_end.
+    seek = wrpl.open(parts("seek")).reconstruct(seek_part=2, client_camera=True, telemetry=True)
+    assert len(seek.client_camera.samples) == 0
+    assert len(seek.telemetry.samples) == 0
+    with pytest.raises(wrpl.UnavailableError) as seek_cam:
+        seek.client_camera_at(0)
+    assert seek_cam.value.reason == "missing_part"
+    with pytest.raises(wrpl.UnavailableError) as seek_tel:
+        seek.telemetry_at((seek.highest_ms or 0) + 10_000)
+    assert seek_tel.value.reason == "after_end"

@@ -73,6 +73,10 @@ pub struct CameraReference {
     /// Established entity episode (`VehicleId` or `ProjectileId`) for `"hero"`,
     /// `"hero_non_alive"`, and `"attached"`. `None` for `"attached_unresolved"` and
     /// `"unavailable"`.
+    ///
+    /// `"attached"` episodes are typed as `ProjectileId` when `timeline=True` and
+    /// `Report.projectiles` retained the projectile; otherwise they fall back to
+    /// `VehicleId`.
     pub target: Option<EpisodeRef>,
     /// Recorded `UnitState` name (for example `"dead"` or `"destroyed"`) when `kind` is
     /// `"hero_non_alive"`, else `None`.
@@ -269,6 +273,10 @@ impl CameraSample {
 
     /// Unambiguous active reference episode (`"hero"` or `"attached"`), or `None` when
     /// dead, unresolved, or unavailable.
+    ///
+    /// `"attached"` episodes are typed as `ProjectileId` when `timeline=True` and
+    /// `Report.projectiles` retained the projectile; otherwise they fall back to
+    /// `VehicleId`.
     #[getter]
     fn reference_episode(&self) -> Option<EpisodeRef> {
         match self.sample.reference {
@@ -294,7 +302,7 @@ impl CameraSample {
         let (episode, is_projectile) = episode_arg(reference_episode)?;
         if match self.sample.reference {
             WrCameraReference::Hero(_) => is_projectile,
-            WrCameraReference::Attached(_) if self.attached_is_projectile => !is_projectile,
+            WrCameraReference::Attached(_) => self.attached_is_projectile != is_projectile,
             _ => false,
         } {
             return Ok(None);

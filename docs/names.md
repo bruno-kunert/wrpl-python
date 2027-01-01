@@ -17,7 +17,7 @@ Gaps, states and kinds are strings. Each is mapped by hand to a variant of the R
 | `removed` | The vehicle was removed | Views, turrets, states |
 | `ended` | A limit ended the list, or for `Player.view_at` the timeline, before the moment | Views, turrets, states, client camera, telemetry, mission |
 | `after_end` | The time is after `Report.highest_ms` (or no packet has a clock) | States, client camera, telemetry |
-| `beyond_observed_time` | The recording never reached the time. States have `after_end` for it. The others do not check this and give the last value, so compare with `Report.highest_ms` | World |
+| `beyond_observed_time` | The recording never reached the time. States, client camera and telemetry have `after_end` for it. The others do not check this and give the last value, so compare with `Report.highest_ms` | World |
 | `no_replay_time` | No packet has a clock. From `resolve` also a time before the first packet, where `world_at` gives an empty world and `Vehicle.state_at` gives `None` | World |
 | `incomplete_tail` | The recording ended early, and the time is its highest clock | World |
 | `clock_regression` | The time is in one of `Report.regressed_times`. Use a packet | World |

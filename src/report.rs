@@ -266,6 +266,8 @@ pub struct Inner {
     /// The entries of each player that are events of the timeline. The others are about
     /// projectiles.
     histories: Vec<Vec<usize>>,
+    /// Sorted projectile episodes for O(log N) `CameraReference::Attached` classification.
+    projectile_episodes: Vec<wr::Episode>,
     pub truncated: Vec<&'static str>,
     world: bool,
     views: bool,
@@ -308,11 +310,23 @@ impl Inner {
             events.map(|(i, _)| i).collect()
         });
         let histories = histories.collect();
+        let mut projectile_episodes = if request.client_camera {
+            assigned
+                .borrow_owner()
+                .borrow_owner()
+                .projectiles
+                .as_ref()
+                .map_or_else(Vec::new, |ps| ps.list.iter().map(|p| p.episode).collect())
+        } else {
+            Vec::new()
+        };
+        projectile_episodes.sort_unstable();
         Ok(Self {
             assigned,
             results,
             row_players,
             histories,
+            projectile_episodes,
             truncated,
             world: request.world,
             views: request.views,
@@ -444,7 +458,7 @@ impl Inner {
 
     /// Whether `episode` is a recorded projectile in this report.
     pub fn is_projectile(&self, episode: wr::Episode) -> bool {
-        self.projectiles().iter().any(|p| p.episode == episode)
+        self.projectile_episodes.binary_search(&episode).is_ok()
     }
 
     /// Only for objects that `Report.mission` made.
@@ -632,8 +646,9 @@ impl Report {
         self.inner.report().final_state.summary.through_ms
     }
 
-    /// The highest packet clock. Lookups of the world and of vehicle states by a later time
-    /// raise `UnavailableError`, the others give the last value.
+    /// The highest packet clock. Lookups of the world, vehicle states, client camera and
+    /// aircraft telemetry by a later time raise `UnavailableError`, the others give the
+    /// last value.
     #[getter]
     fn highest_ms(&self) -> Option<u32> {
         self.inner.report().highest_ms()
