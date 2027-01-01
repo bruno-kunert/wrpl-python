@@ -94,7 +94,7 @@ def test_camera_and_telemetry_examples() -> None:
         encoding="utf-8",
     )
     assert cam_done.returncode == 0, cam_done.stderr
-    assert "camera samples=8" in cam_done.stdout
+    assert "camera samples=9" in cam_done.stdout
     assert "ref=hero" in cam_done.stdout
 
     tel_done = subprocess.run(

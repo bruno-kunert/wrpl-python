@@ -456,6 +456,14 @@ impl Inner {
         projectiles.map_or(&[], |projectiles| &projectiles.list)
     }
 
+    /// Whether `episode` is a recorded vehicle in this report.
+    pub fn is_vehicle(&self, episode: wr::Episode) -> bool {
+        self.report()
+            .vehicles
+            .binary_search_by_key(&episode, |v| v.episode)
+            .is_ok()
+    }
+
     /// Whether `episode` is a recorded projectile in this report.
     pub fn is_projectile(&self, episode: wr::Episode) -> bool {
         self.projectile_episodes.binary_search(&episode).is_ok()

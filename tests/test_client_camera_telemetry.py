@@ -70,13 +70,14 @@ def test_client_camera_references_modes_and_safe_world_position() -> None:
     assert cam.mode_at(1000).value is None
     assert cam.mode_at(1250).value == 2
 
-    # 8 valid camera samples covering all reference transitions
+    # 9 valid camera samples covering all reference transitions
     samples = list(cam.samples)
-    assert len(samples) == 8
+    assert len(samples) == 9
     kinds = [s.value.reference.kind for s in samples]
     assert kinds == [
         "unavailable",  # 150 ms pre-spawn
         "hero",  # 300 ms hero 1 alive
+        "attached",  # 720 ms attached to live hero vehicle
         "attached",  # 750 ms guided missile live
         "attached_unresolved",  # 850 ms missile destroyed (non-zero entity)
         "attached_unresolved",  # 900 ms zero entity
@@ -108,7 +109,7 @@ def test_client_camera_references_modes_and_safe_world_position() -> None:
     assert s1.reference.active_episode == hero1
     assert s1.reference_episode == hero1
     assert s1.world_position(hero1, (100.0, 1200.0, -50.0)) == (102.0, 1204.0, -68.0)
-    # Wrong episode, cross-type ProjectileId, or non-finite reference position returns None
+    # Wrong episode, cross-type ProjectileId/EpisodeId, or non-finite reference position -> None
     assert s1.world_position(hero2, (100.0, 1200.0, -50.0)) is None
     assert (
         s1.world_position(
@@ -116,47 +117,81 @@ def test_client_camera_references_modes_and_safe_world_position() -> None:
         )
         is None
     )
+    assert (
+        s1.world_position(wrpl.EpisodeId(hero1.entity, hero1.first_packet), (100.0, 1200.0, -50.0))
+        is None
+    )
     assert s1.world_position(hero1, (math.nan, 0.0, 0.0)) is None
     with pytest.raises(TypeError):
         s1.world_position("not-an-id", (0.0, 0.0, 0.0))  # type: ignore[arg-type]
 
+    # Vehicle attachment returns VehicleId and rejects ProjectileId / EpisodeId
+    s_veh_att = samples[2].value
+    assert s_veh_att.reference.kind == "attached"
+    assert isinstance(s_veh_att.reference.target, wrpl.VehicleId)
+    assert s_veh_att.reference.target == hero1
+    assert s_veh_att.reference_episode == hero1
+    assert s_veh_att.world_position(hero1, (100.0, 1200.0, -50.0)) == (101.0, 1202.0, -55.0)
+    assert (
+        s_veh_att.world_position(
+            wrpl.ProjectileId(hero1.entity, hero1.first_packet), (100.0, 1200.0, -50.0)
+        )
+        is None
+    )
+    assert (
+        s_veh_att.world_position(
+            wrpl.EpisodeId(hero1.entity, hero1.first_packet), (100.0, 1200.0, -50.0)
+        )
+        is None
+    )
+
     # Projectile attachment returns ProjectileId and works with world_position
-    s2 = samples[2].value
-    proj = rep.projectiles[0]
-    assert s2.reference.kind == "attached"
-    assert isinstance(s2.reference.target, wrpl.ProjectileId)
-    assert s2.reference.target == proj.id
-    assert s2.reference.active_episode == proj.id
-    assert s2.reference_episode == proj.id
-    assert s2.world_position(proj.id, (120.0, 1200.0, -40.0)) == (120.0, 1201.5, -46.0)
-    # Cross-type VehicleId with the same raw entity/packet is rejected
-    wrong_kind = wrpl.VehicleId(proj.id.entity, proj.id.first_packet)
-    assert s2.world_position(wrong_kind, (120.0, 1200.0, -40.0)) is None
+    s_proj = samples[3].value
+    proj = rep.projectiles[1]
+    assert s_proj.reference.kind == "attached"
+    assert isinstance(s_proj.reference.target, wrpl.ProjectileId)
+    assert s_proj.reference.target == proj.id
+    assert s_proj.reference.active_episode == proj.id
+    assert s_proj.reference_episode == proj.id
+    assert s_proj.world_position(proj.id, (120.0, 1200.0, -40.0)) == (120.0, 1201.5, -46.0)
+    # Cross-type VehicleId or EpisodeId with the same raw entity/packet is rejected
+    assert (
+        s_proj.world_position(
+            wrpl.VehicleId(proj.id.entity, proj.id.first_packet), (120.0, 1200.0, -40.0)
+        )
+        is None
+    )
+    assert (
+        s_proj.world_position(
+            wrpl.EpisodeId(proj.id.entity, proj.id.first_packet), (120.0, 1200.0, -40.0)
+        )
+        is None
+    )
 
     # Destroyed missile & zero entity stay attached_unresolved
-    assert samples[3].value.reference.entity == proj.id.entity
-    assert samples[3].value.reference.active_episode is None
-    assert samples[3].value.world_position(proj.id, (120.0, 1200.0, -40.0)) is None
-    assert samples[4].value.reference.entity is None
+    assert samples[4].value.reference.entity == proj.id.entity
+    assert samples[4].value.reference.active_episode is None
+    assert samples[4].value.world_position(proj.id, (120.0, 1200.0, -40.0)) is None
+    assert samples[5].value.reference.entity is None
 
     # Dead hero -> hero_non_alive, refuses world_position
-    s5 = samples[5].value
-    assert s5.reference.kind == "hero_non_alive"
-    assert s5.reference.target == hero1
-    assert s5.reference.state == "dead"
-    assert s5.reference.active_episode is None
-    assert s5.reference_episode is None
-    assert s5.world_position(hero1, (100.0, 1200.0, -50.0)) is None
+    s_dead = samples[6].value
+    assert s_dead.reference.kind == "hero_non_alive"
+    assert s_dead.reference.target == hero1
+    assert s_dead.reference.state == "dead"
+    assert s_dead.reference.active_episode is None
+    assert s_dead.reference_episode is None
+    assert s_dead.world_position(hero1, (100.0, 1200.0, -50.0)) is None
 
     # Reused wire EntityId resolves to hero2 and rejects hero1
-    s6 = samples[6].value
-    assert s6.reference.target == hero2
-    assert s6.world_position(hero1, (0.0, 500.0, 0.0)) is None
-    assert s6.world_position(hero2, (0.0, 500.0, 0.0)) == (1.0, 502.0, -15.0)
+    s_hero2 = samples[7].value
+    assert s_hero2.reference.target == hero2
+    assert s_hero2.world_position(hero1, (0.0, 500.0, 0.0)) is None
+    assert s_hero2.world_position(hero2, (0.0, 500.0, 0.0)) == (1.0, 502.0, -15.0)
 
     # Omitted flag_6 -> unavailable
-    assert samples[7].value.reference.kind == "unavailable"
-    assert samples[7].value.world_position(hero2, (0.0, 500.0, 0.0)) is None
+    assert samples[8].value.reference.kind == "unavailable"
+    assert samples[8].value.world_position(hero2, (0.0, 500.0, 0.0)) is None
 
     # Lookup by time, Packet, Moment, and AfterEnd
     at300 = rep.client_camera_at(300)
@@ -336,27 +371,72 @@ def test_limits_truncation_and_shared_lifetime() -> None:
     sample_tel = tel.samples[0].value
     del rep2
     gc.collect()
-    assert len(cam.samples) == 8
+    assert len(cam.samples) == 9
     assert len(tel.samples) == 3
     assert sample_cam.fov_degrees is not None
     assert sample_tel.ias_mps is not None
 
 
-def test_timeline_false_fallback_retained_bytes_zero_and_seek_part() -> None:
-    # With timeline=False, projectiles are not populated so Attached falls back to VehicleId,
-    # and cross-type ProjectileId is symmetrically rejected by world_position.
-    no_tl = wrpl.open(parts("client_flight")).reconstruct(timeline=False, client_camera=True)
-    attached = no_tl.client_camera.samples[2].value
-    assert attached.reference.kind == "attached"
-    assert isinstance(attached.reference.target, wrpl.VehicleId)
-    assert attached.reference_episode == attached.reference.target
-    ep = attached.reference_episode
-    assert ep is not None
-    assert attached.world_position(ep, (120.0, 1200.0, -40.0)) == (120.0, 1201.5, -46.0)
-    wrong_proj = wrpl.ProjectileId(ep.entity, ep.first_packet)
-    assert attached.world_position(wrong_proj, (120.0, 1200.0, -40.0)) is None
+def test_attached_projectile_not_mislabeled_as_vehicle_when_unavailable() -> None:
+    full = wrpl.open(parts("client_flight")).reconstruct(client_camera=True)
+    hero1 = full.vehicles[0].id
+    missile = full.projectiles[1].id
+    expected_ep = wrpl.EpisodeId(missile.entity, missile.first_packet)
 
-    # retained_bytes=0 truncates both client camera and telemetry and surfaces `ended`.
+    # 1) timeline=False: projectiles are not retained.
+    #    - Vehicle attachment STILL resolves to VehicleId (vehicles are always tracked).
+    #    - Projectile attachment MUST return generic EpisodeId, NEVER VehicleId.
+    no_tl = wrpl.open(parts("client_flight")).reconstruct(timeline=False, client_camera=True)
+    veh_att = no_tl.client_camera.samples[2].value
+    assert veh_att.reference.kind == "attached"
+    assert isinstance(veh_att.reference.target, wrpl.VehicleId)
+    assert veh_att.reference.target == hero1
+    assert veh_att.reference_episode == hero1
+
+    proj_att = no_tl.client_camera.samples[3].value
+    assert proj_att.reference.kind == "attached"
+    assert isinstance(proj_att.reference.target, wrpl.EpisodeId)
+    assert not isinstance(proj_att.reference.target, wrpl.VehicleId)
+    assert proj_att.reference.target == expected_ep
+    assert proj_att.reference.active_episode == expected_ep
+    assert proj_att.reference_episode == expected_ep
+    assert proj_att.world_position(expected_ep, (120.0, 1200.0, -40.0)) == (120.0, 1201.5, -46.0)
+    assert (
+        proj_att.world_position(
+            wrpl.VehicleId(missile.entity, missile.first_packet), (120.0, 1200.0, -40.0)
+        )
+        is None
+    )
+    assert proj_att.world_position(missile, (120.0, 1200.0, -40.0)) is None
+
+    # 2) timeline=True with projectile history truncated before MISSILE:
+    #    MISSILE is omitted from Report.projectiles -> generic EpisodeId, NEVER VehicleId.
+    trunc = wrpl.open(parts("client_flight")).reconstruct(
+        client_camera=True,
+        limits=wrpl.Limits(projectile_samples=1),
+    )
+    assert "projectiles" in trunc.truncated
+    assert len(trunc.projectiles) == 1
+    assert trunc.projectiles[0].id != missile
+    veh_att_t = trunc.client_camera.samples[2].value
+    assert isinstance(veh_att_t.reference.target, wrpl.VehicleId)
+    assert veh_att_t.reference.target == hero1
+    proj_att_t = trunc.client_camera.samples[3].value
+    assert proj_att_t.reference.kind == "attached"
+    assert isinstance(proj_att_t.reference.target, wrpl.EpisodeId)
+    assert proj_att_t.reference.target == expected_ep
+    assert proj_att_t.reference.active_episode == expected_ep
+    assert proj_att_t.reference_episode == expected_ep
+    assert proj_att_t.world_position(expected_ep, (120.0, 1200.0, -40.0)) == (120.0, 1201.5, -46.0)
+    assert (
+        proj_att_t.world_position(
+            wrpl.VehicleId(missile.entity, missile.first_packet), (120.0, 1200.0, -40.0)
+        )
+        is None
+    )
+    assert proj_att_t.world_position(missile, (120.0, 1200.0, -40.0)) is None
+
+    # 3) retained_bytes=0 truncates both client camera and telemetry and surfaces `ended`.
     zero_mem = wrpl.open(parts("client_flight")).reconstruct(
         client_camera=True,
         telemetry=True,
@@ -373,7 +453,7 @@ def test_timeline_false_fallback_retained_bytes_zero_and_seek_part() -> None:
         zero_mem.telemetry_at(300)
     assert tel_end.value.reason == "ended"
 
-    # Server seek entry: before-entry time is missing_part, after-end time is after_end.
+    # 4) Server seek entry: before-entry time is missing_part, after-end time is after_end.
     seek = wrpl.open(parts("seek")).reconstruct(seek_part=2, client_camera=True, telemetry=True)
     assert len(seek.client_camera.samples) == 0
     assert len(seek.telemetry.samples) == 0

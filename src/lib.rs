@@ -58,7 +58,9 @@ mod _wrpl {
     #[pymodule_export]
     use crate::turrets::{Turret, TurretAngles, TurretState};
     #[pymodule_export]
-    use crate::values::{Moment, Observation, Packet, PlayerId, ProjectileId, VehicleId};
+    use crate::values::{
+        EpisodeId, Moment, Observation, Packet, PlayerId, ProjectileId, VehicleId,
+    };
     #[pymodule_export]
     use crate::vehicle_state::{
         BurningPart, Countdown, Crew, CrewMember, Extinguisher, Extinguishing, Fire, Load, Loading,

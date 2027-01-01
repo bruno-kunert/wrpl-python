@@ -15,7 +15,8 @@ use crate::names::{self, Name};
 use crate::records::{List, Records};
 use crate::report::Inner;
 use crate::values::{
-    Observation, Packet, ProjectileId, Quaternion, Vector, VehicleId, moment, record, repr, vector,
+    EpisodeId, Observation, Packet, ProjectileId, Quaternion, Vector, VehicleId, moment, record,
+    repr, vector,
 };
 
 record! {
@@ -43,11 +44,21 @@ impl From<WrLocalPlayerBinding> for LocalPlayerBinding {
     }
 }
 
-/// Either a vehicle episode or a projectile episode.
+/// Established entity episode kind for `CameraReference::Attached`.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum AttachedKind {
+    Vehicle,
+    Projectile,
+    Episode,
+}
+
+/// Either a vehicle episode, a projectile episode, or a generic established entity episode
+/// whose kind could not be established reliably.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum EpisodeRef {
     Vehicle(VehicleId),
     Projectile(ProjectileId),
+    Episode(EpisodeId),
 }
 
 impl<'py> IntoPyObject<'py> for EpisodeRef {
@@ -59,6 +70,7 @@ impl<'py> IntoPyObject<'py> for EpisodeRef {
         match self {
             Self::Vehicle(v) => Ok(v.into_pyobject(py)?.into_any()),
             Self::Projectile(p) => Ok(p.into_pyobject(py)?.into_any()),
+            Self::Episode(e) => Ok(e.into_pyobject(py)?.into_any()),
         }
     }
 }
@@ -70,13 +82,15 @@ pub struct CameraReference {
     /// `"hero"`, `"hero_non_alive"`, `"attached"`, `"attached_unresolved"`,
     /// `"unavailable"`, or `"other"`.
     pub kind: &'static str,
-    /// Established entity episode (`VehicleId` or `ProjectileId`) for `"hero"`,
-    /// `"hero_non_alive"`, and `"attached"`. `None` for `"attached_unresolved"` and
-    /// `"unavailable"`.
+    /// Established entity episode (`VehicleId`, `ProjectileId`, or generic `EpisodeId`)
+    /// for `"hero"`, `"hero_non_alive"`, and `"attached"`. `None` for
+    /// `"attached_unresolved"` and `"unavailable"`.
     ///
-    /// `"attached"` episodes are typed as `ProjectileId` when `timeline=True` and
-    /// `Report.projectiles` retained the projectile; otherwise they fall back to
-    /// `VehicleId`.
+    /// For `"attached"`, returns `VehicleId` when the entity is a known vehicle,
+    /// `ProjectileId` when it is a retained projectile (`timeline=True` and not
+    /// truncated), and generic `EpisodeId` when its kind cannot be established reliably
+    /// (for example an attached projectile when `timeline=False` or `Report.projectiles`
+    /// was truncated). An attached projectile is never exposed as a `VehicleId`.
     pub target: Option<EpisodeRef>,
     /// Recorded `UnitState` name (for example `"dead"` or `"destroyed"`) when `kind` is
     /// `"hero_non_alive"`, else `None`.
@@ -87,7 +101,7 @@ pub struct CameraReference {
 }
 
 impl CameraReference {
-    fn from_sample(reference: WrCameraReference, attached_is_projectile: bool) -> Self {
+    fn from_sample(reference: WrCameraReference, attached_kind: AttachedKind) -> Self {
         let kind = reference.name();
         match reference {
             WrCameraReference::Hero(episode) => Self {
@@ -98,10 +112,10 @@ impl CameraReference {
             },
             WrCameraReference::Attached(episode) => Self {
                 kind,
-                target: Some(if attached_is_projectile {
-                    EpisodeRef::Projectile(episode.into())
-                } else {
-                    EpisodeRef::Vehicle(episode.into())
+                target: Some(match attached_kind {
+                    AttachedKind::Vehicle => EpisodeRef::Vehicle(episode.into()),
+                    AttachedKind::Projectile => EpisodeRef::Projectile(episode.into()),
+                    AttachedKind::Episode => EpisodeRef::Episode(episode.into()),
                 }),
                 state: None,
                 entity: None,
@@ -164,31 +178,42 @@ impl CameraReference {
 #[derive(Clone, PartialEq)]
 pub struct CameraSample {
     sample: WrCameraSample,
-    attached_is_projectile: bool,
+    attached_kind: AttachedKind,
 }
 
 impl CameraSample {
     pub fn from_inner(inner: &Inner, sample: WrCameraSample) -> Self {
-        let attached_is_projectile = match sample.reference {
-            WrCameraReference::Attached(ep) => inner.is_projectile(ep),
-            _ => false,
+        let attached_kind = match sample.reference {
+            WrCameraReference::Attached(ep) => {
+                if inner.is_vehicle(ep) {
+                    AttachedKind::Vehicle
+                } else if inner.is_projectile(ep) {
+                    AttachedKind::Projectile
+                } else {
+                    AttachedKind::Episode
+                }
+            }
+            _ => AttachedKind::Vehicle,
         };
         Self {
             sample,
-            attached_is_projectile,
+            attached_kind,
         }
     }
 }
 
-fn episode_arg(value: &Bound<'_, PyAny>) -> PyResult<(wr::Episode, bool)> {
+fn episode_arg(value: &Bound<'_, PyAny>) -> PyResult<(wr::Episode, AttachedKind)> {
     if let Ok(vehicle) = value.cast::<VehicleId>() {
-        return Ok((vehicle.get().episode(), false));
+        return Ok((vehicle.get().episode(), AttachedKind::Vehicle));
     }
     if let Ok(projectile) = value.cast::<ProjectileId>() {
-        return Ok((projectile.get().episode(), true));
+        return Ok((projectile.get().episode(), AttachedKind::Projectile));
+    }
+    if let Ok(episode) = value.cast::<EpisodeId>() {
+        return Ok((episode.get().episode(), AttachedKind::Episode));
     }
     Err(PyTypeError::new_err(
-        "reference_episode must be a VehicleId or ProjectileId",
+        "reference_episode must be a VehicleId, ProjectileId, or EpisodeId",
     ))
 }
 
@@ -230,7 +255,7 @@ impl CameraSample {
     /// Reference entity classification for `world_offset`.
     #[getter]
     fn reference(&self) -> CameraReference {
-        CameraReference::from_sample(self.sample.reference, self.attached_is_projectile)
+        CameraReference::from_sample(self.sample.reference, self.attached_kind)
     }
 
     /// Active `0xD044` camera-list slot index at this packet, or `None` when cleared or
@@ -274,17 +299,18 @@ impl CameraSample {
     /// Unambiguous active reference episode (`"hero"` or `"attached"`), or `None` when
     /// dead, unresolved, or unavailable.
     ///
-    /// `"attached"` episodes are typed as `ProjectileId` when `timeline=True` and
-    /// `Report.projectiles` retained the projectile; otherwise they fall back to
-    /// `VehicleId`.
+    /// For `"attached"`, returns `VehicleId` for a known vehicle, `ProjectileId` for a
+    /// retained projectile (`timeline=True` and not truncated), and generic `EpisodeId`
+    /// when the entity's kind cannot be established reliably. An attached projectile is
+    /// never exposed as a `VehicleId`.
     #[getter]
     fn reference_episode(&self) -> Option<EpisodeRef> {
         match self.sample.reference {
             WrCameraReference::Hero(ep) => Some(EpisodeRef::Vehicle(ep.into())),
-            WrCameraReference::Attached(ep) => Some(if self.attached_is_projectile {
-                EpisodeRef::Projectile(ep.into())
-            } else {
-                EpisodeRef::Vehicle(ep.into())
+            WrCameraReference::Attached(ep) => Some(match self.attached_kind {
+                AttachedKind::Vehicle => EpisodeRef::Vehicle(ep.into()),
+                AttachedKind::Projectile => EpisodeRef::Projectile(ep.into()),
+                AttachedKind::Episode => EpisodeRef::Episode(ep.into()),
             }),
             _ => None,
         }
@@ -299,12 +325,13 @@ impl CameraSample {
         reference_episode: &Bound<'_, PyAny>,
         reference_position: Vector,
     ) -> PyResult<Option<Vector>> {
-        let (episode, is_projectile) = episode_arg(reference_episode)?;
-        if match self.sample.reference {
-            WrCameraReference::Hero(_) => is_projectile,
-            WrCameraReference::Attached(_) => self.attached_is_projectile != is_projectile,
-            _ => false,
-        } {
+        let (episode, got_kind) = episode_arg(reference_episode)?;
+        let expected = match self.sample.reference {
+            WrCameraReference::Hero(_) => AttachedKind::Vehicle,
+            WrCameraReference::Attached(_) => self.attached_kind,
+            _ => return Ok(None),
+        };
+        if got_kind != expected {
             return Ok(None);
         }
         let pos = [

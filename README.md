@@ -174,7 +174,7 @@ if telemetry.samples:
     print("IAS m/s:", cockpit.ias_mps, "throttle:", cockpit.throttle(0))
 ```
 
-Client camera (`client_camera=True`) is a separate data source from server-only `View` (`views=True`). `CameraSample.world_position(reference_episode, reference_position)` returns `None` whenever the reference is dead (`hero_non_alive`), unresolved (`attached_unresolved`), unavailable, or mismatched. Attached projectiles are typed as `ProjectileId` when `timeline=True` (the default) and `Report.projectiles` retained the projectile, and fall back to `VehicleId` otherwise.
+Client camera (`client_camera=True`) is a separate data source from server-only `View` (`views=True`). `CameraSample.world_position(reference_episode, reference_position)` returns `None` whenever the reference is dead (`hero_non_alive`), unresolved (`attached_unresolved`), unavailable, or mismatched. Attached references return `VehicleId` for known vehicles, `ProjectileId` for retained projectiles (`timeline=True` and not truncated), and generic `EpisodeId` when the entity's kind cannot be established reliably (never exposing an attached projectile as a `VehicleId`).
 
 Cockpit telemetry (`telemetry=True`) describes only the recording player's active aircraft when it has a cockpit (never other aircraft, ground vehicles, or cockpit-less vehicles). Available channels depend on cockpit instrumentation, missing channels return `None` and must not be interpreted as zero, and recorded cockpit instruments remain distinct from derived `MotionSample` vehicle movement.
 

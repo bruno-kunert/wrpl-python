@@ -17,7 +17,7 @@ The library's joins borrow the report, and the players borrow the joins. `self_c
 
 Nothing changes after a reconstruction. All classes are frozen and none refers to another Python object in a way that could form a cycle. This crate has no `unsafe` code of its own.
 
-Small values are copied instead: samples, views, client camera and cockpit telemetry samples, turret states, spans with recorded states of vehicles, identities, packets, and events of the mission and their details. They do not keep the report alive. `CameraReference.target` and `CameraSample.reference_episode` return `ProjectileId` for `"attached"` projectiles when `timeline=True` and `Report.projectiles` retained the projectile, falling back to `VehicleId` otherwise.
+Small values are copied instead: samples, views, client camera and cockpit telemetry samples, turret states, spans with recorded states of vehicles, identities, packets, and events of the mission and their details. They do not keep the report alive. `CameraReference.target` and `CameraSample.reference_episode` return `VehicleId` for known vehicles, `ProjectileId` for retained `"attached"` projectiles (`timeline=True` and not truncated), and generic `EpisodeId` when an `"attached"` entity's kind cannot be established reliably (so an omitted projectile is never exposed as a `VehicleId`).
 
 ## Directions
 

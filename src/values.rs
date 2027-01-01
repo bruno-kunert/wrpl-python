@@ -133,6 +133,14 @@ episode_id! {
     ProjectileId
 }
 
+episode_id! {
+    /// One established entity episode whose specific kind (vehicle vs projectile vs other) is
+    /// not established — for example an attached projectile when `timeline=False` or
+    /// `Report.projectiles` was truncated, or an attached non-vehicle ECS entity. Valid within
+    /// one recording.
+    EpisodeId
+}
+
 /// One account at one slot. Another account that takes the slot has the next
 /// `occupancy`. Valid within one recording.
 #[pyclass(frozen, eq, ord, hash, get_all, str, module = "wrpl")]

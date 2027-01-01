@@ -60,7 +60,7 @@ def test_client_camera_and_telemetry_outlive_the_report() -> None:
     hero_samples = iter(telemetry.for_vehicle(hero))
     del report
     gc.collect()
-    assert len(list(camera_samples)) == 8 and modes[0].value == 4
+    assert len(list(camera_samples)) == 9 and modes[0].value == 4
     assert camera.at(300).value.camera_index == 4
     assert len(list(hero_samples)) == 2 and telemetry.at(300).value.ias_mps is not None
 
